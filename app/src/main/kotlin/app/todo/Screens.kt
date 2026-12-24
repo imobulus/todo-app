@@ -19,7 +19,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
-import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -319,7 +319,7 @@ private fun TextDialog(
 @Composable
 private fun BlockNameField(onCancel: () -> Unit, onSave: (String) -> Unit) {
     BackHandler(onBack = onCancel)
-    val name = rememberTextFieldState()
+    val name = remember { TextFieldState() } // not rememberTextFieldState, the list would restore the previous name
     val save = { onSave(name.text.trim().toString()) }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
