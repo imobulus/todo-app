@@ -190,10 +190,8 @@ fun AllScreen(go: (Screen) -> Unit) {
     BackHandler { go(Screen.Current) }
     val db = Db.get(LocalContext.current)
     val blocks = remember(version) { db.blocks() }
-    val finished = remember(version) {
-        db.items(LocalDateTime.now()).filter { it.task.repeat == Repeat.ONCE && it.log != null }.map { it.task.id }.toSet()
-    }
-    val (done, open) = remember(version) { db.tasks().partition { it.id in finished } }
+    val ticked = remember(version) { db.items(LocalDateTime.now()).filter { it.log != null }.associateBy { it.task.id } }
+    val (done, open) = remember(version) { db.tasks().partition { it.repeat == Repeat.ONCE && it.id in ticked } }
     var editing by remember { mutableStateOf<Block?>(null) }
 
     Scaffold(
@@ -216,7 +214,15 @@ fun AllScreen(go: (Screen) -> Unit) {
                 }
                 items(tasks) { task ->
                     ListItem(
-                        supportingContent = { Text(task.summary() + if (showTime) " at ${task.time}" else "") },
+                        supportingContent = {
+                            Column {
+                                Text(task.summary() + if (showTime) " at ${task.time}" else "")
+                                ticked[task.id]?.let {
+                                    val next = task.nextAfter(it.date)?.let { date -> ", next on ${date.format(dateFormat)}" }.orEmpty()
+                                    Text((if (it.log!!.skipped) "✓ Skipped" else "✓ Done") + next, color = MaterialTheme.colorScheme.primary)
+                                }
+                            }
+                        },
                         modifier = Modifier.clickable { go(Screen.Edit(task, Screen.All)) },
                     ) { Text(task.name) }
                 }
