@@ -46,10 +46,8 @@ fun refresh(context: Context) {
     if (snoozeUntil > nowMs || due.isEmpty()) manager.cancel(1) else notify(context, manager, due, alert)
     prefs.edit { putLong("lastCheck", nowMs) }
 
-    val blocks = db.blocks().associateBy { it.id }
     val nextAppearances = db.threads().mapNotNull { thread ->
-        val time = blocks[thread.blockId]?.time ?: thread.time
-        thread.nextAfter(thread.current(now, time) ?: thread.start.minusDays(1))?.let { appearsAt(it, time) }
+        thread.nextAfter(thread.current(now) ?: thread.start.minusDays(1))?.let { appearsAt(it, thread.time) }
     }
     val wakeAt = (active.map { it.due } + nextAppearances).map { it.millis() }.plus(snoozeUntil).filter { it > nowMs }.minOrNull()
     val alarms = context.getSystemService(AlarmManager::class.java)

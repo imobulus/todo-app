@@ -4,6 +4,7 @@ package app.todo
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -12,9 +13,9 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -23,6 +24,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
@@ -53,12 +55,20 @@ private val dateYearFormat = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.EN
 
 private val momentFormat = DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm", Locale.ENGLISH)
 
+private enum class Drawer(val icon: Int, val label: String) {
+    FINISHED(R.drawable.ic_flag, "Completed today"), UPCOMING(R.drawable.ic_clock, "Upcoming")
+}
+
 @Composable
 fun CurrentScreen(cross: () -> Float, openedAt: LocalDateTime, notificationsOn: Boolean, openSettings: () -> Unit, go: (Screen) -> Unit) {
     val context = LocalContext.current
     val db = Db.get(context)
-    val items = remember(version) { db.items(LocalDateTime.now()) }
-    var showCompleted by remember { mutableStateOf(false) }
+    val now = remember(version) { LocalDateTime.now() }
+    val items = remember(version) { db.items(now).sortedBy { it.due } }
+    val blocks = remember(version) { db.blocks() }
+    val drag = remember { BlockDrag(db) { refresh(context) } }.apply { order = blocks.map { it.id } }
+    var editing by remember { mutableStateOf<Block?>(null) }
+    var drawer by remember { mutableStateOf<Drawer?>(null) }
 
     // Ticks whose "Skipped" and "Add comment" are showing, until OPTIONS_MILLIS after the last tap.
     // Each set is one tick: a single task or a block.
@@ -73,9 +83,13 @@ fun CurrentScreen(cross: () -> Float, openedAt: LocalDateTime, notificationsOn: 
     }
 
     // Ticked tasks keep their place until the app is opened again, so nothing moves under a finger.
-    val visible = items.filter {
+    val inPlace = items.filter {
         !it.done || it.thread != null && it.task.state != State.MISSED && it.task.changedAt >= openedAt
     }
+    // A task ticked before its time was upcoming then, and stays there.
+    val (upcoming, current) = inPlace.partition { it.due > if (it.done) it.task.changedAt else now }
+    val finished = items.filter { it.task.state in setOf(State.DONE, State.SKIPPED) && it !in inPlace }
+        .sortedByDescending { it.task.changedAt }
     var viewing by remember { mutableStateOf<Task?>(null) }
 
     fun open(item: Item) {
@@ -142,57 +156,77 @@ fun CurrentScreen(cross: () -> Float, openedAt: LocalDateTime, notificationsOn: 
         }
     }
 
+    @Composable
+    fun ItemRow(item: Item, modifier: Modifier = Modifier, time: Boolean = false) = TickRow(
+        item.task.name, item.task.name, item.done,
+        { if (it) tick(listOf(item)) else untick(setOf(item.task.id)) },
+        options.find { it == setOf(item.task.id) },
+        modifier.dragRow(drag, item.thread?.let { Dragged(it.id, isBlock = false) }, item.task.name),
+        comment = listOf(if (time) "${item.time}" else "", item.task.comment).filter { it.isNotEmpty() }.joinToString("  "),
+        onClick = { open(item) },
+    )
+
     Scaffold(
         topBar = {
             TopAppBar({}, actions = { MenuButton(cross, "All tasks") { go(Screen.All) } })
         },
         floatingActionButton = { AddButton { go(Screen.Edit(null, null, Screen.Current)) } },
     ) { padding ->
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = padding) {
+        DragList(drag, padding) {
             if (!notificationsOn) item {
                 Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("Notifications are off, so you won't be reminded.", Modifier.weight(1f), MaterialTheme.colorScheme.error)
                     TextButton(openSettings) { Text("Turn on") }
                 }
             }
-            if (visible.isEmpty()) item { Text("Nothing left to do.", Modifier.padding(16.dp)) }
-            val groups = visible.groupBy { it.block?.let { b -> "block ${b.id}" } ?: "task ${it.task.id}" }.toList()
-            items(groups.sortedBy { it.second.first().time }, key = { it.first }) { (_, group) ->
-                val block = group.first().block
-                Column(Modifier.padding(vertical = 4.dp)) {
-                    if (block != null) {
+            item(key = NO_BLOCK) {
+                Column(Modifier.fillMaxWidth().heightIn(min = 24.dp).dropTarget(drag, NO_BLOCK)) {
+                    if (current.isEmpty()) Text("Nothing left to do.", Modifier.padding(16.dp))
+                    current.filter { it.block == null }.forEach { ItemRow(it) }
+                }
+            }
+            items(blocks, key = { it.id }) { block ->
+                val group = current.filter { it.block?.id == block.id }
+                val handle = Modifier.dragRow(drag, Dragged(block.id, isBlock = true), block.name)
+                Column(Modifier.dropTarget(drag, block.id).padding(vertical = 4.dp)) {
+                    if (group.isEmpty()) {
+                        Text(
+                            block.name,
+                            handle.fillMaxWidth().clickable { editing = block }.padding(start = 56.dp, top = 14.dp, bottom = 14.dp),
+                            color = MaterialTheme.colorScheme.outline,
+                        )
+                    } else {
                         val keys = group.map { it.task.id }.toSet()
-                        val done = group.all { it.done }
                         TickRow(
-                            block.name, "Whole block ${block.name}", done, { if (it) tick(group) else untick(keys) },
-                            options.find { it.size > 1 && keys.containsAll(it) }, bold = true,
+                            block.name, "Whole block ${block.name}", group.all { it.done }, { if (it) tick(group) else untick(keys) },
+                            options.find { it.size > 1 && keys.containsAll(it) }, handle, bold = true, onClick = { editing = block },
                         )
                     }
-                    group.forEach { item ->
-                        TickRow(
-                            item.task.name, item.task.name, item.done,
-                            { if (it) tick(listOf(item)) else untick(setOf(item.task.id)) },
-                            options.find { it == setOf(item.task.id) },
-                            Modifier.padding(start = if (block != null) 24.dp else 0.dp),
-                            comment = item.task.comment,
-                            onClick = { open(item) },
+                    group.forEach { ItemRow(it, Modifier.padding(start = 24.dp)) }
+                }
+            }
+            item(key = "drawers") {
+                Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    for (each in Drawer.entries) {
+                        val color by animateColorAsState(
+                            if (drawer == each) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
                         )
+                        Row(
+                            Modifier.weight(1f).heightIn(min = 48.dp).selectable(drawer == each) { drawer = each.takeIf { it != drawer } },
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(painterResource(each.icon), each.label, Modifier.padding(horizontal = 12.dp).size(20.dp), tint = color)
+                            HorizontalDivider(Modifier.weight(1f), color = color)
+                        }
+                    }
+                    IconButton({ editing = Block(name = "") }) {
+                        Icon(painterResource(R.drawable.ic_add), "Add block", Modifier.size(18.dp), tint = MaterialTheme.colorScheme.outline)
                     }
                 }
             }
-            val finished = items.filter { it.task.state in setOf(State.DONE, State.SKIPPED) && it !in visible }
-                .sortedByDescending { it.task.changedAt }
-            if (finished.isNotEmpty()) item {
-                Text(
-                    "${if (showCompleted) "▾" else "▸"} Completed today (${finished.size})",
-                    Modifier.fillMaxWidth()
-                        .clickable(onClickLabel = if (showCompleted) "Collapse" else "Expand") { showCompleted = !showCompleted }
-                        .padding(horizontal = 20.dp, vertical = 14.dp),
-                    style = MaterialTheme.typography.titleSmall,
-                )
-            }
-            if (showCompleted) items(finished) { item ->
-                Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (drawer == Drawer.UPCOMING) items(upcoming, key = { "upcoming ${it.task.id}" }) { ItemRow(it, time = true) }
+            if (drawer == Drawer.FINISHED) items(finished, key = { "finished ${it.task.id}" }) { item ->
+                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     // Without a thread there is no going back to active.
                     Checkbox(
                         true, { untick(setOf(item.task.id)) }, Modifier.semantics { contentDescription = item.task.name },
@@ -210,30 +244,67 @@ fun CurrentScreen(cross: () -> Float, openedAt: LocalDateTime, notificationsOn: 
 
     commenting?.let { keys ->
         val commented = items.filter { it.task.id in keys }
-        var text by remember { mutableStateOf(commented.firstOrNull()?.task?.comment.orEmpty()) }
-        AlertDialog(
-            onDismissRequest = { commenting = null },
-            title = { Text(commented.singleOrNull()?.task?.name ?: commented.firstOrNull()?.block?.name.orEmpty()) },
-            text = {
-                OutlinedTextField(
-                    text, { text = it }, Modifier.fillMaxWidth(), placeholder = { Text("Add comment") },
-                    keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences),
-                )
-            },
-            confirmButton = {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    IconButton({ commenting = null }) { Icon(painterResource(R.drawable.ic_back), "Back") }
-                    IconButton({
-                        db.setComment(keys, text.trim())
-                        taps++
-                        refresh(context)
-                        commenting = null
-                    }) { Icon(painterResource(R.drawable.ic_check), "Save", tint = MaterialTheme.colorScheme.primary) }
-                }
-            },
-        )
+        TextDialog(
+            commented.singleOrNull()?.task?.name ?: commented.firstOrNull()?.block?.name.orEmpty(),
+            commented.firstOrNull()?.task?.comment.orEmpty(), "Add comment", { commenting = null },
+        ) {
+            db.setComment(keys, it)
+            taps++
+            refresh(context)
+            commenting = null
+        }
     }
     viewing?.let { TaskDialog(it) { viewing = null } }
+    editing?.let { BlockDialog(it) { editing = null } }
+}
+
+/** A titled text field with back and checkmark buttons. */
+@Composable
+private fun TextDialog(
+    title: String, initial: String, placeholder: String, onClose: () -> Unit, required: Boolean = false,
+    extra: @Composable () -> Unit = {}, onSave: (String) -> Unit,
+) {
+    var text by remember { mutableStateOf(initial) }
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text(title) },
+        text = {
+            Column {
+                OutlinedTextField(
+                    text, { text = it }, Modifier.fillMaxWidth(), placeholder = { Text(placeholder) },
+                    keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences),
+                )
+                extra()
+            }
+        },
+        confirmButton = {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                IconButton(onClose) { Icon(painterResource(R.drawable.ic_back), "Back") }
+                IconButton(
+                    { onSave(text.trim()) }, enabled = !required || text.isNotBlank(),
+                    colors = IconButtonDefaults.iconButtonColors(contentColor = MaterialTheme.colorScheme.primary),
+                ) { Icon(painterResource(R.drawable.ic_check), "Save") }
+            }
+        },
+    )
+}
+
+@Composable
+private fun BlockDialog(block: Block, onClose: () -> Unit) {
+    val context = LocalContext.current
+    val db = Db.get(context)
+    val isNew = block.id == 0L
+    TextDialog(if (isNew) "New block" else "Rename block", block.name, "Name", onClose, required = true, extra = {
+        if (!isNew) TextButton({
+            db.deleteBlock(block)
+            refresh(context)
+            onClose()
+        }) { Text("Delete block, keep its tasks", color = MaterialTheme.colorScheme.error) }
+    }) {
+        db.save(block.copy(name = it))
+        refresh(context)
+        onClose()
+    }
 }
 
 private fun State.label() = name.lowercase().replaceFirstChar(Char::uppercase)
@@ -350,48 +421,50 @@ private fun DayOfWeek.short() = getDisplayName(TextStyle.SHORT, Locale.ENGLISH)
 @Composable
 fun AllScreen(cross: () -> Float, go: (Screen) -> Unit) {
     BackHandler { go(Screen.Current) }
-    val db = Db.get(LocalContext.current)
+    val context = LocalContext.current
+    val db = Db.get(context)
     val blocks = remember(version) { db.blocks() }
     val threads = remember(version) { db.threads() }
     val newest = remember(version) { db.newestByThread() }
     val past = remember(version) { db.pastTasks() }
+    val drag = remember { BlockDrag(db) { refresh(context) } }.apply { order = blocks.map { it.id } }
     var viewing by remember { mutableStateOf<Task?>(null) }
     var editing by remember { mutableStateOf<Block?>(null) }
 
+    @Composable
+    fun ThreadRow(thread: TaskThread) = ListItem(
+        supportingContent = {
+            Column {
+                Text(thread.summary() + " at ${thread.time}")
+                newest[thread.id]?.takeIf { it.state != State.ACTIVE }?.let {
+                    val next = thread.nextAfter(it.date)?.let { date -> ", next on ${date.format(dateFormat)}" }.orEmpty()
+                    Text(it.state.label() + next, color = MaterialTheme.colorScheme.primary)
+                }
+            }
+        },
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent), // lets the drop highlight show
+        modifier = Modifier.dragRow(drag, Dragged(thread.id, isBlock = false), thread.name).clickable { go(Screen.Edit(thread, null, Screen.All)) },
+    ) { Text(thread.name) }
+
     Scaffold(
         topBar = {
-            TopAppBar(
-                { Text("All tasks") },
-                actions = {
-                    TextButton({ editing = Block(name = "", time = LocalTime.of(9, 0)) }) { Text("New block") }
-                    MenuButton(cross, "Back to current tasks") { go(Screen.Current) }
-                },
-            )
+            TopAppBar({ Text("All tasks") }, actions = { MenuButton(cross, "Back to current tasks") { go(Screen.Current) } })
         },
         floatingActionButton = { AddButton { go(Screen.Edit(null, null, Screen.All)) } },
     ) { padding ->
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = padding) {
-            fun section(title: String, content: List<TaskThread>, showTime: Boolean, onEdit: (() -> Unit)? = null) {
-                item { SectionTitle(title, onEdit) }
-                items(content) { thread ->
-                    ListItem(
-                        supportingContent = {
-                            Column {
-                                Text(thread.summary() + if (showTime) " at ${thread.time}" else "")
-                                newest[thread.id]?.takeIf { it.state != State.ACTIVE }?.let {
-                                    val next = thread.nextAfter(it.date)?.let { date -> ", next on ${date.format(dateFormat)}" }.orEmpty()
-                                    Text(it.state.label() + next, color = MaterialTheme.colorScheme.primary)
-                                }
-                            }
-                        },
-                        modifier = Modifier.clickable { go(Screen.Edit(thread, null, Screen.All)) },
-                    ) { Text(thread.name) }
+        DragList(drag, padding) {
+            item(key = NO_BLOCK) {
+                Column(Modifier.fillMaxWidth().heightIn(min = 24.dp).dropTarget(drag, NO_BLOCK)) {
+                    threads.filter { it.blockId == null }.forEach { ThreadRow(it) }
                 }
             }
-            for (block in blocks) {
-                section("${block.name}, ${block.time}", threads.filter { it.blockId == block.id }, false) { editing = block }
+            items(blocks, key = { it.id }) { block ->
+                val handle = Modifier.dragRow(drag, Dragged(block.id, isBlock = true), block.name)
+                Column(Modifier.dropTarget(drag, block.id)) {
+                    SectionTitle(block.name, handle.clickable { editing = block })
+                    threads.filter { it.blockId == block.id }.forEach { ThreadRow(it) }
+                }
             }
-            section("No block", threads.filter { it.blockId == null }, true)
             if (past.isNotEmpty()) item { SectionTitle("Past tasks") }
             items(past) { task ->
                 ListItem(
@@ -402,49 +475,13 @@ fun AllScreen(cross: () -> Float, go: (Screen) -> Unit) {
             item { Spacer(Modifier.height(88.dp)) }
         }
     }
-    editing?.let { BlockDialog(it, { editing = null }) { editing = null } }
     viewing?.let { TaskDialog(it) { viewing = null } }
+    editing?.let { BlockDialog(it) { editing = null } }
 }
 
 @Composable
-private fun SectionTitle(title: String, onEdit: (() -> Unit)? = null) =
-    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-        if (onEdit != null) TextButton(onEdit) { Text("Edit block") }
-    }
-
-@Composable
-private fun BlockDialog(block: Block, onClose: () -> Unit, onSaved: (Long) -> Unit) {
-    val context = LocalContext.current
-    var name by remember { mutableStateOf(block.name) }
-    var time by remember { mutableStateOf(block.time) }
-    AlertDialog(
-        onDismissRequest = onClose,
-        title = { Text(if (block.id == 0L) "New block" else "Edit block") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    name, { name = it }, label = { Text("Name") }, singleLine = true,
-                    keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences),
-                )
-                TimeButton(time) { time = it }
-                if (block.id != 0L) TextButton({
-                    Db.get(context).deleteBlock(block)
-                    refresh(context)
-                    onClose()
-                }) { Text("Delete block, keep its tasks", color = MaterialTheme.colorScheme.error) }
-            }
-        },
-        confirmButton = {
-            TextButton({
-                val id = Db.get(context).save(block.copy(name = name.trim(), time = time))
-                refresh(context)
-                onSaved(id)
-            }, enabled = name.isNotBlank()) { Text("Save") }
-        },
-        dismissButton = { TextButton(onClose) { Text("Cancel") } },
-    )
-}
+private fun SectionTitle(title: String, modifier: Modifier = Modifier) =
+    Text(title, modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), style = MaterialTheme.typography.titleMedium)
 
 @Composable
 private fun TimeButton(time: LocalTime, onPick: (LocalTime) -> Unit) {
@@ -492,7 +529,6 @@ fun EditScreen(original: TaskThread?, task: Task?, close: () -> Unit) {
     BackHandler(onBack = close)
     val context = LocalContext.current
     val db = Db.get(context)
-    val blocks = remember(version) { db.blocks() }
     val history = remember(version) { original?.let { db.tasksOf(it.id) }.orEmpty().filter { it.id != task?.id } }
     var thread by remember {
         mutableStateOf(
@@ -504,7 +540,6 @@ fun EditScreen(original: TaskThread?, task: Task?, close: () -> Unit) {
     var state by remember { mutableStateOf(task?.state ?: State.ACTIVE) }
     var comment by remember { mutableStateOf(task?.comment.orEmpty()) }
     var viewing by remember { mutableStateOf<Task?>(null) }
-    var newBlock by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
 
     val every = when (thread.repeat) {
@@ -545,15 +580,7 @@ fun EditScreen(original: TaskThread?, task: Task?, close: () -> Unit) {
                 Text("Schedule", style = MaterialTheme.typography.titleMedium)
             }
 
-            Text("Block", style = MaterialTheme.typography.titleSmall)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(thread.blockId == null, { thread = thread.copy(blockId = null) }, { Text("None") })
-                blocks.forEach { b -> FilterChip(thread.blockId == b.id, { thread = thread.copy(blockId = b.id) }, { Text(b.name) }) }
-                AssistChip({ newBlock = true }, { Text("New block") })
-            }
-            val block = blocks.find { it.id == thread.blockId }
-            if (block == null) TimeButton(thread.time) { thread = thread.copy(time = it) }
-            else Text("Notifies from ${block.time}, set by the block.")
+            TimeButton(thread.time) { thread = thread.copy(time = it) }
 
             Text("Repeat", style = MaterialTheme.typography.titleSmall)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -591,10 +618,6 @@ fun EditScreen(original: TaskThread?, task: Task?, close: () -> Unit) {
     }
 
     viewing?.let { TaskDialog(it) { viewing = null } }
-    if (newBlock) BlockDialog(Block(name = "", time = thread.time), { newBlock = false }) {
-        thread = thread.copy(blockId = it)
-        newBlock = false
-    }
     if (deleting && original != null) AlertDialog(
         onDismissRequest = { deleting = false },
         title = { Text("Delete this schedule?") },

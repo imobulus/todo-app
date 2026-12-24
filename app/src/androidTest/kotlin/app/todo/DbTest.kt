@@ -120,6 +120,55 @@ class DbTest {
         assertEquals(listOf("2026-01-05 ACTIVE"), states(t.id))
     }
 
+    @Test fun blocksOnlyGroup() {
+        val t = add(Repeat.DAYS)
+        val block = Block(db.save(Block(name = "b")), "b")
+        db.setBlock(t.id, block.id)
+        assertEquals(t.copy(blockId = block.id), db.threads().single())
+        db.deleteBlock(block)
+        assertEquals(t, db.threads().single())
+    }
+
+    @Test fun movingBlocks() {
+        val (a, b, c) = listOf("a", "b", "c").map { db.save(Block(name = it)) }
+        fun order() = db.blocks().joinToString("") { it.name }
+        db.moveBlock(a, c)
+        assertEquals("bca", order())
+        db.moveBlock(a, b)
+        assertEquals("abc", order())
+        db.moveBlock(b, b)
+        assertEquals("abc", order())
+        db.moveBlock(c, a)
+        db.save(Block(name = "d"))
+        assertEquals("cabd", order())
+    }
+
+    @Test fun upgradesVersion3() {
+        context.deleteDatabase("old.db")
+        context.openOrCreateDatabase("old.db", 0, null).use {
+            it.execSQL("CREATE TABLE block(id INTEGER PRIMARY KEY, name TEXT NOT NULL, time TEXT NOT NULL)")
+            it.execSQL(
+                "CREATE TABLE thread(id INTEGER PRIMARY KEY, name TEXT NOT NULL, block_id INTEGER REFERENCES block(id), " +
+                    "time TEXT NOT NULL, start TEXT NOT NULL, repeat TEXT NOT NULL, every INTEGER NOT NULL)"
+            )
+            it.execSQL(
+                "CREATE TABLE task(id INTEGER PRIMARY KEY, thread_id INTEGER REFERENCES thread(id) ON DELETE SET NULL, name TEXT NOT NULL, " +
+                    "date TEXT NOT NULL, state TEXT NOT NULL, comment TEXT NOT NULL, created_at TEXT NOT NULL, changed_at TEXT NOT NULL)"
+            )
+            it.execSQL("INSERT INTO block VALUES(3, 'Evening', '21:00'), (4, 'Morning', '08:00')")
+            it.execSQL("INSERT INTO thread VALUES(7, 'Floss', 3, '09:00', '2026-01-05', 'DAYS', 1), (8, 'Call', NULL, '10:00', '2026-01-05', 'ONCE', 1)")
+            it.execSQL("INSERT INTO task VALUES(1, 7, 'Floss', '2026-01-05', 'DONE', 'ok', '2026-01-05T04:00', '2026-01-05T12:00')")
+            it.version = 3
+        }
+        Db(context, "old.db").use { upgraded ->
+            assertEquals(listOf(3L to LocalTime.of(21, 0), null to LocalTime.of(10, 0)), upgraded.threads().map { it.blockId to it.time })
+            assertEquals(listOf(Block(4, "Morning"), Block(3, "Evening")), upgraded.blocks())
+            assertEquals("ok", upgraded.tasksOf(7).single().comment)
+            upgraded.deleteThread(7) // foreign keys must be back on
+            assertEquals(1, upgraded.pastTasks().size)
+        }
+    }
+
     @Test fun upgradesOldDatabases() {
         for (old in 1..2) {
             context.deleteDatabase("old.db")
@@ -141,7 +190,7 @@ class DbTest {
             }
             Db(context, "old.db").use { upgraded ->
                 upgraded.generate(at("2026-01-06T08:00"))
-                assertEquals(1L, upgraded.threads().single().blockId)
+                assertEquals(1L to LocalTime.of(21, 0), upgraded.threads().single().let { it.blockId to it.time })
                 val (new, past) = upgraded.tasksOf(7)
                 assertEquals("Floss 2026-01-06 ACTIVE", "${new.name} ${new.date} ${new.state}")
                 assertEquals("Floss 2026-01-05 SKIPPED ill 2026-01-05T12:00", "${past.name} ${past.date} ${past.state} ${past.comment} ${past.changedAt}")

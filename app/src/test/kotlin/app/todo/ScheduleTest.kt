@@ -16,21 +16,21 @@ class ScheduleTest {
 
     @Test fun singleTaskNeverExpires() {
         val t = task("2026-01-10", Repeat.ONCE)
-        assertNull(t.current(at("2026-01-10T03:59"), evening))
-        assertEquals(d("2026-01-10"), t.current(at("2026-01-10T04:00"), evening))
-        assertEquals(d("2026-01-10"), t.current(at("2027-06-01T12:00"), evening))
+        assertNull(t.current(at("2026-01-10T03:59")))
+        assertEquals(d("2026-01-10"), t.current(at("2026-01-10T04:00")))
+        assertEquals(d("2026-01-10"), t.current(at("2027-06-01T12:00")))
         assertNull(t.nextAfter(d("2026-01-10")))
     }
 
     @Test fun dailyTaskExpiresAtNextRepeat() {
         val t = task("2026-01-10", Repeat.DAYS)
-        assertEquals(d("2026-01-10"), t.current(at("2026-01-11T00:30"), evening))
-        assertEquals(d("2026-01-11"), t.current(at("2026-01-11T04:00"), evening))
+        assertEquals(d("2026-01-10"), t.current(at("2026-01-11T00:30")))
+        assertEquals(d("2026-01-11"), t.current(at("2026-01-11T04:00")))
     }
 
     @Test fun timeBeforeDayStartAppearsAtThatTime() {
         val t = task("2026-01-10", Repeat.DAYS)
-        assertEquals(d("2026-01-11"), t.current(at("2026-01-11T02:00"), LocalTime.of(2, 0)))
+        assertEquals(d("2026-01-11"), t.copy(time = LocalTime.of(2, 0)).current(at("2026-01-11T02:00")))
     }
 
     @Test fun dayRunsFromFourToFour() {

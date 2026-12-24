@@ -7,7 +7,8 @@ import java.time.temporal.ChronoUnit
 
 enum class Repeat { ONCE, DAYS, WEEKDAYS, MONTHS }
 
-data class Block(val id: Long = 0, val name: String, val time: LocalTime)
+/** Only groups threads on screen. */
+data class Block(val id: Long = 0, val name: String)
 
 /**
  * A schedule that generates [Task]s. A one-time task has one too, with [Repeat.ONCE].
@@ -17,6 +18,7 @@ data class TaskThread(
     val id: Long = 0,
     val name: String,
     val blockId: Long? = null,
+    /** From when its tasks count in the notification. */
     val time: LocalTime,
     val start: LocalDate,
     val repeat: Repeat = Repeat.ONCE,
@@ -64,7 +66,7 @@ fun TaskThread.nextAfter(day: LocalDate): LocalDate? {
 private fun TaskThread.onWeekday(date: LocalDate) = every shr (date.dayOfWeek.value - 1) and 1 == 1
 
 /** The occurrence that is current at [now]: the newest one that has appeared. It expires when the next one appears. */
-fun TaskThread.current(now: LocalDateTime, time: LocalTime): LocalDate? {
+fun TaskThread.current(now: LocalDateTime): LocalDate? {
     val today = lastOn(now.toLocalDate()) ?: return null
     return if (appearsAt(today, time) <= now) today else lastOn(today.minusDays(1))
 }
