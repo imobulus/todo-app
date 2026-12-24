@@ -22,7 +22,7 @@ import java.time.LocalDateTime
 sealed interface Screen {
     data object Current : Screen
     data object All : Screen
-    data class Edit(val task: Task?, val back: Screen) : Screen
+    data class Edit(val thread: TaskThread?, val task: Task?, val back: Screen) : Screen
 }
 
 class MainActivity : ComponentActivity() {
@@ -40,7 +40,7 @@ class MainActivity : ComponentActivity() {
                 when (val s = screen) {
                     Screen.Current -> CurrentScreen(openedAt, notificationsOn, ::openNotificationSettings) { screen = it }
                     Screen.All -> AllScreen { screen = it }
-                    is Screen.Edit -> EditScreen(s.task) { screen = s.back }
+                    is Screen.Edit -> EditScreen(s.thread, s.task) { screen = s.back }
                 }
             }
         }

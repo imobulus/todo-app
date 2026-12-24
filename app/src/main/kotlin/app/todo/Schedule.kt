@@ -9,8 +9,11 @@ enum class Repeat { ONCE, DAYS, WEEKDAYS, MONTHS }
 
 data class Block(val id: Long = 0, val name: String, val time: LocalTime)
 
-/** [every] is the interval for DAYS and MONTHS; for WEEKDAYS it is a bit mask with Monday as bit 0. */
-data class Task(
+/**
+ * A schedule that generates [Task]s. A one-time task has one too, with [Repeat.ONCE].
+ * [every] is the interval for DAYS and MONTHS; for WEEKDAYS it is a bit mask with Monday as bit 0.
+ */
+data class TaskThread(
     val id: Long = 0,
     val name: String,
     val blockId: Long? = null,
@@ -30,7 +33,7 @@ fun dayStart(now: LocalDateTime): LocalDateTime =
 fun appearsAt(date: LocalDate, time: LocalTime): LocalDateTime = date.atTime(minOf(time, DAY_START))
 
 /** The latest scheduled date on or before [day], or null if there is none. */
-fun Task.lastOn(day: LocalDate): LocalDate? {
+fun TaskThread.lastOn(day: LocalDate): LocalDate? {
     if (day < start) return null
     return when (repeat) {
         Repeat.ONCE -> start
@@ -45,7 +48,7 @@ fun Task.lastOn(day: LocalDate): LocalDate? {
 }
 
 /** The first scheduled date after [day], or null if there is none. */
-fun Task.nextAfter(day: LocalDate): LocalDate? {
+fun TaskThread.nextAfter(day: LocalDate): LocalDate? {
     if (day < start && (repeat != Repeat.WEEKDAYS || onWeekday(start))) return start
     return when (repeat) {
         Repeat.ONCE -> null
@@ -58,10 +61,10 @@ fun Task.nextAfter(day: LocalDate): LocalDate? {
     }
 }
 
-private fun Task.onWeekday(date: LocalDate) = every shr (date.dayOfWeek.value - 1) and 1 == 1
+private fun TaskThread.onWeekday(date: LocalDate) = every shr (date.dayOfWeek.value - 1) and 1 == 1
 
 /** The occurrence that is current at [now]: the newest one that has appeared. It expires when the next one appears. */
-fun Task.current(now: LocalDateTime, time: LocalTime): LocalDate? {
+fun TaskThread.current(now: LocalDateTime, time: LocalTime): LocalDate? {
     val today = lastOn(now.toLocalDate()) ?: return null
     return if (appearsAt(today, time) <= now) today else lastOn(today.minusDays(1))
 }

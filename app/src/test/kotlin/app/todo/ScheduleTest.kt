@@ -12,7 +12,7 @@ class ScheduleTest {
     private fun d(s: String) = LocalDate.parse(s)
     private fun at(s: String) = LocalDateTime.parse(s)
     private fun task(start: String, repeat: Repeat, every: Int = 1) =
-        Task(name = "t", time = evening, start = d(start), repeat = repeat, every = every)
+        TaskThread(name = "t", time = evening, start = d(start), repeat = repeat, every = every)
 
     @Test fun singleTaskNeverExpires() {
         val t = task("2026-01-10", Repeat.ONCE)

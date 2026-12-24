@@ -26,15 +26,16 @@ var version by mutableIntStateOf(0)
 
 private fun LocalDateTime.millis() = atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
 
-/** Brings the notification, the next alarm and the open screen in line with the database. Call after every change. */
+/** Generates new tasks, then brings the notification, the next alarm and the open screen in line with the database. Call after every change. */
 fun refresh(context: Context) {
-    version++
     val prefs = context.getSharedPreferences("notifier", Context.MODE_PRIVATE)
     val now = LocalDateTime.now()
     val nowMs = now.millis()
     val db = Db.get(context)
-    val items = db.items(now)
-    val due = items.filter { it.log == null && it.due <= now }.sortedBy { it.due }
+    db.generate(now)
+    version++
+    val active = db.items(now).filter { !it.done }
+    val due = active.filter { it.due <= now }.sortedBy { it.due }
 
     // A snooze longer than possible means the clock was set back; ignore it.
     val snoozeUntil = prefs.getLong("snoozeUntil", 0).takeIf { it <= nowMs + SNOOZE_MINUTES * 60_000 } ?: 0
@@ -45,13 +46,12 @@ fun refresh(context: Context) {
     if (snoozeUntil > nowMs || due.isEmpty()) manager.cancel(1) else notify(context, manager, due, alert)
     prefs.edit { putLong("lastCheck", nowMs) }
 
-    val current = items.associateBy { it.task.id }
     val blocks = db.blocks().associateBy { it.id }
-    val nextAppearances = db.tasks().mapNotNull { task ->
-        task.nextAfter(current[task.id]?.date ?: task.start.minusDays(1))
-            ?.let { appearsAt(it, blocks[task.blockId]?.time ?: task.time) }
+    val nextAppearances = db.threads().mapNotNull { thread ->
+        val time = blocks[thread.blockId]?.time ?: thread.time
+        thread.nextAfter(thread.current(now, time) ?: thread.start.minusDays(1))?.let { appearsAt(it, time) }
     }
-    val wakeAt = (items.map { it.due } + nextAppearances).map { it.millis() }.plus(snoozeUntil).filter { it > nowMs }.minOrNull()
+    val wakeAt = (active.map { it.due } + nextAppearances).map { it.millis() }.plus(snoozeUntil).filter { it > nowMs }.minOrNull()
     val alarms = context.getSystemService(AlarmManager::class.java)
     val wake = broadcast(context, "app.todo.WAKE")
     when {

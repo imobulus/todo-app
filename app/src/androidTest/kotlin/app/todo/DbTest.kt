@@ -1,0 +1,153 @@
+package app.todo
+
+import android.content.Context
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.LocalTime
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Test
+import org.junit.runner.RunWith
+
+@RunWith(AndroidJUnit4::class)
+class DbTest {
+    private val context: Context = InstrumentationRegistry.getInstrumentation().targetContext
+    private val db = Db(context, null)
+    private fun d(s: String) = LocalDate.parse(s)
+    private fun at(s: String) = LocalDateTime.parse(s)
+    private fun add(repeat: Repeat, start: String = "2026-01-05", every: Int = 1): TaskThread {
+        db.save(TaskThread(name = "t", time = LocalTime.of(9, 0), start = d(start), repeat = repeat, every = every), at("2026-01-05T08:00"))
+        return db.threads().last()
+    }
+    private fun states(threadId: Long) = db.tasksOf(threadId).map { "${it.date} ${it.state}" }
+
+    @Test fun replacedTaskBecomesMissedAndDoneOneDoesNot() {
+        val t = add(Repeat.DAYS)
+        db.generate(at("2026-01-05T08:00"))
+        db.generate(at("2026-01-05T23:00")) // nothing new on the same day
+        assertEquals(listOf("2026-01-05 ACTIVE"), states(t.id))
+        db.generate(at("2026-01-06T04:00"))
+        db.setState(listOf(db.tasksOf(t.id).first().id), State.DONE, at("2026-01-06T10:00"))
+        db.generate(at("2026-01-07T04:00"))
+        assertEquals(listOf("2026-01-07 ACTIVE", "2026-01-06 DONE", "2026-01-05 MISSED"), states(t.id))
+    }
+
+    @Test fun weeklyTaskStaysActiveWithItsThreadUntilReplaced() {
+        val t = add(Repeat.DAYS, every = 7)
+        db.generate(at("2026-01-05T08:00"))
+        db.generate(at("2026-01-09T08:00"))
+        assertNotNull(db.items(at("2026-01-09T08:00")).single().thread)
+        db.generate(at("2026-01-12T08:00"))
+        assertEquals(listOf("2026-01-12 ACTIVE", "2026-01-05 MISSED"), states(t.id))
+    }
+
+    @Test fun finishedTaskLosesThreadAtEndOfDay() {
+        add(Repeat.DAYS, every = 7)
+        db.generate(at("2026-01-05T08:00"))
+        db.setState(db.items(at("2026-01-05T08:00")).map { it.task.id }, State.DONE, at("2026-01-05T10:00"))
+        assertNotNull(db.items(at("2026-01-06T03:59")).single().thread)
+        assertEquals(emptyList<Item>(), db.items(at("2026-01-06T04:00")))
+    }
+
+    @Test fun missedTaskHasNoThread() {
+        add(Repeat.DAYS)
+        db.generate(at("2026-01-05T08:00"))
+        db.generate(at("2026-01-06T08:00"))
+        val missed = db.items(at("2026-01-06T08:00")).single { it.task.state == State.MISSED }
+        assertNull(missed.thread)
+    }
+
+    @Test fun singleTaskStaysActiveAndItsThreadGoesTheDayAfterItIsDone() {
+        add(Repeat.ONCE)
+        db.generate(at("2026-01-05T08:00"))
+        db.generate(at("2026-03-01T08:00"))
+        val item = db.items(at("2026-03-01T08:00")).single()
+        assertEquals(State.ACTIVE, item.task.state)
+        db.setState(listOf(item.task.id), State.DONE, at("2026-03-01T10:00"))
+        db.generate(at("2026-03-01T11:00"))
+        assertEquals(1, db.threads().size)
+        db.generate(at("2026-03-02T04:00"))
+        assertEquals(emptyList<TaskThread>(), db.threads())
+        assertEquals(listOf(item.task.id), db.pastTasks().map { it.id })
+    }
+
+    @Test fun movingSingleTaskWithdrawsItUntilTheNewDay() {
+        val t = add(Repeat.ONCE)
+        val now = at("2026-01-05T08:00")
+        db.generate(now)
+        db.save(t.copy(start = d("2026-01-08")), now)
+        db.generate(now)
+        assertEquals(emptyList<String>(), states(t.id))
+        db.generate(at("2026-01-08T04:00"))
+        assertEquals(listOf("2026-01-08 ACTIVE"), states(t.id))
+    }
+
+    @Test fun movingCommentedTaskKeepsTheComment() {
+        val t = add(Repeat.ONCE)
+        val now = at("2026-01-05T08:00")
+        db.generate(now)
+        db.setComment(db.items(now).map { it.task.id }, "line busy")
+        db.save(t.copy(start = d("2026-01-04")), now) // also covers moving to an earlier day
+        db.generate(now)
+        assertEquals(listOf("2026-01-05 SKIPPED", "2026-01-04 ACTIVE"), states(t.id))
+        assertEquals("line busy", db.tasksOf(t.id).first().comment)
+    }
+
+    @Test fun renamingChangesTodaysTaskOnly() {
+        val t = add(Repeat.DAYS)
+        db.generate(at("2026-01-05T08:00"))
+        db.generate(at("2026-01-06T08:00"))
+        db.save(t.copy(name = "new"), at("2026-01-06T09:00"))
+        assertEquals(listOf("new", "t"), db.tasksOf(t.id).map { it.name })
+    }
+
+    @Test fun deletingThreadKeepsItsPastTasks() {
+        val t = add(Repeat.DAYS)
+        db.generate(at("2026-01-05T08:00"))
+        db.generate(at("2026-01-06T08:00"))
+        db.deleteThread(t.id)
+        assertEquals(listOf(State.MISSED), db.pastTasks().map { it.state })
+        assertEquals(emptyList<Item>(), db.items(at("2026-01-06T08:00")).filter { !it.done })
+    }
+
+    @Test fun recoversFromClockSetAhead() {
+        val t = add(Repeat.DAYS)
+        db.generate(at("2030-01-01T08:00"))
+        db.generate(at("2026-01-05T08:00"))
+        assertEquals(listOf("2026-01-05 ACTIVE"), states(t.id))
+    }
+
+    @Test fun upgradesOldDatabases() {
+        for (old in 1..2) {
+            context.deleteDatabase("old.db")
+            context.openOrCreateDatabase("old.db", 0, null).use {
+                it.execSQL("CREATE TABLE block(id INTEGER PRIMARY KEY, name TEXT NOT NULL, time TEXT NOT NULL)")
+                it.execSQL(
+                    "CREATE TABLE task(id INTEGER PRIMARY KEY, name TEXT NOT NULL, block_id INTEGER REFERENCES block(id), " +
+                        "time TEXT NOT NULL, start TEXT NOT NULL, repeat TEXT NOT NULL, every INTEGER NOT NULL)"
+                )
+                it.execSQL(
+                    "CREATE TABLE log(task_id INTEGER NOT NULL REFERENCES task(id) ON DELETE CASCADE, date TEXT NOT NULL, " +
+                        "skipped INTEGER NOT NULL DEFAULT 0, comment TEXT NOT NULL DEFAULT ''" +
+                        (if (old == 2) ", done_at TEXT NOT NULL" else "") + ", PRIMARY KEY(task_id, date))"
+                )
+                it.execSQL("INSERT INTO block VALUES(1, 'Evening', '21:00')")
+                it.execSQL("INSERT INTO task VALUES(7, 'Floss', 1, '09:00', '2026-01-05', 'DAYS', 1)")
+                it.execSQL("INSERT INTO log VALUES(7, '2026-01-05', 1, 'ill'" + (if (old == 2) ", '2026-01-05T12:00'" else "") + ")")
+                it.version = old
+            }
+            Db(context, "old.db").use { upgraded ->
+                upgraded.generate(at("2026-01-06T08:00"))
+                assertEquals(1L, upgraded.threads().single().blockId)
+                val (new, past) = upgraded.tasksOf(7)
+                assertEquals("Floss 2026-01-06 ACTIVE", "${new.name} ${new.date} ${new.state}")
+                assertEquals("Floss 2026-01-05 SKIPPED ill 2026-01-05T12:00", "${past.name} ${past.date} ${past.state} ${past.comment} ${past.changedAt}")
+                upgraded.deleteThread(7) // the foreign keys must have survived the rename
+                assertEquals(1, upgraded.pastTasks().size)
+            }
+        }
+    }
+}

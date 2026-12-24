@@ -10,11 +10,14 @@ android {
         applicationId = "app.todo"
         minSdk = 26
         targetSdk = 36
-        versionCode = 4
-        versionName = "1.3"
+        versionCode = 5
+        versionName = "2.0"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildFeatures { compose = true }
     buildTypes {
+        // A separate app, because the emulator tests uninstall what they tested.
+        debug { applicationIdSuffix = ".debug" }
         release {
             // shortcut: signed with this machine's debug key, make a real key before publishing anywhere
             signingConfig = signingConfigs.getByName("debug")
@@ -28,4 +31,6 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.13.1")
     implementation("androidx.core:core-ktx:1.20.0")
     testImplementation("junit:junit:4.13.2")
+    androidTestImplementation("androidx.test:runner:1.7.0")
+    androidTestImplementation("androidx.test.ext:junit:1.3.0")
 }
