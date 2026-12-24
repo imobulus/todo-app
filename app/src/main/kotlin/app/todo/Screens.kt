@@ -16,15 +16,21 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
@@ -34,6 +40,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -68,6 +75,7 @@ fun CurrentScreen(cross: () -> Float, openedAt: LocalDateTime, notificationsOn: 
     val blocks = remember(version) { db.blocks() }
     val drag = remember { BlockDrag(db) { refresh(context) } }.apply { order = blocks.map { it.id } }
     var editing by remember { mutableStateOf<Block?>(null) }
+    var naming by remember { mutableStateOf(false) }
     var drawer by remember { mutableStateOf<Drawer?>(null) }
 
     // Ticks whose "Skipped" and "Add comment" are showing, until OPTIONS_MILLIS after the last tap.
@@ -176,7 +184,7 @@ fun CurrentScreen(cross: () -> Float, openedAt: LocalDateTime, notificationsOn: 
             if (!notificationsOn) item {
                 Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("Notifications are off, so you won't be reminded.", Modifier.weight(1f), MaterialTheme.colorScheme.error)
-                    TextButton(openSettings) { Text("Turn on") }
+                    IconButton(openSettings) { Icon(painterResource(R.drawable.ic_bell), "Turn on notifications") }
                 }
             }
             item(key = NO_BLOCK) {
@@ -205,6 +213,13 @@ fun CurrentScreen(cross: () -> Float, openedAt: LocalDateTime, notificationsOn: 
                     group.forEach { ItemRow(it, Modifier.padding(start = 24.dp)) }
                 }
             }
+            if (naming) item(key = "new block") {
+                BlockNameField({ naming = false }) {
+                    if (it.isNotEmpty()) db.save(Block(name = it))
+                    refresh(context)
+                    naming = false
+                }
+            }
             item(key = "drawers") {
                 Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     for (each in Drawer.entries) {
@@ -219,7 +234,7 @@ fun CurrentScreen(cross: () -> Float, openedAt: LocalDateTime, notificationsOn: 
                             HorizontalDivider(Modifier.weight(1f), color = color)
                         }
                     }
-                    IconButton({ editing = Block(name = "") }) {
+                    IconButton({ naming = true }) {
                         Icon(painterResource(R.drawable.ic_add), "Add block", Modifier.size(18.dp), tint = MaterialTheme.colorScheme.outline)
                     }
                 }
@@ -234,7 +249,7 @@ fun CurrentScreen(cross: () -> Float, openedAt: LocalDateTime, notificationsOn: 
                     )
                     Column(Modifier.weight(1f).clickable { open(item) }.padding(vertical = 8.dp)) {
                         TickText(item.task.name, done = true)
-                        SmallGreyText(item.task.outcome())
+                        StateText(item.task.state, item.task.comment)
                     }
                 }
             }
@@ -258,49 +273,81 @@ fun CurrentScreen(cross: () -> Float, openedAt: LocalDateTime, notificationsOn: 
     editing?.let { BlockDialog(it) { editing = null } }
 }
 
+/** Back on the left, checkmark on the right, and a trash can between them if there is something to delete. */
+@Composable
+private fun DialogButtons(
+    onBack: () -> Unit, onSave: () -> Unit, enabled: Boolean = true, onDelete: (() -> Unit)? = null, deleteLabel: String = "",
+) = Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+    IconButton(onBack) { Icon(painterResource(R.drawable.ic_back), "Back") }
+    if (onDelete != null) TrashButton(deleteLabel, onDelete)
+    SaveButton(enabled, onSave)
+}
+
+@Composable
+private fun SaveButton(enabled: Boolean, onClick: () -> Unit) = IconButton(
+    onClick, enabled = enabled, colors = IconButtonDefaults.iconButtonColors(contentColor = MaterialTheme.colorScheme.primary),
+) { Icon(painterResource(R.drawable.ic_check), "Save") }
+
+@Composable
+private fun TrashButton(label: String, onClick: () -> Unit) = IconButton(onClick) {
+    Icon(painterResource(R.drawable.ic_trash), label, tint = MaterialTheme.colorScheme.error)
+}
+
 /** A titled text field with back and checkmark buttons. */
 @Composable
 private fun TextDialog(
     title: String, initial: String, placeholder: String, onClose: () -> Unit, required: Boolean = false,
-    extra: @Composable () -> Unit = {}, onSave: (String) -> Unit,
+    onDelete: (() -> Unit)? = null, deleteLabel: String = "", onSave: (String) -> Unit,
 ) {
     var text by remember { mutableStateOf(initial) }
     AlertDialog(
         onDismissRequest = onClose,
         title = { Text(title) },
         text = {
-            Column {
-                OutlinedTextField(
-                    text, { text = it }, Modifier.fillMaxWidth(), placeholder = { Text(placeholder) },
-                    keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences),
-                )
-                extra()
-            }
+            OutlinedTextField(
+                text, { text = it }, Modifier.fillMaxWidth(), placeholder = { Text(placeholder) },
+                keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences),
+            )
         },
         confirmButton = {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                IconButton(onClose) { Icon(painterResource(R.drawable.ic_back), "Back") }
-                IconButton(
-                    { onSave(text.trim()) }, enabled = !required || text.isNotBlank(),
-                    colors = IconButtonDefaults.iconButtonColors(contentColor = MaterialTheme.colorScheme.primary),
-                ) { Icon(painterResource(R.drawable.ic_check), "Save") }
-            }
+            DialogButtons(onClose, { onSave(text.trim()) }, !required || text.isNotBlank(), onDelete, deleteLabel)
         },
     )
+}
+
+/** Where the title of a new block will be: type its name right there. */
+@Composable
+private fun BlockNameField(onCancel: () -> Unit, onSave: (String) -> Unit) {
+    BackHandler(onBack = onCancel)
+    val name = rememberTextFieldState()
+    val save = { onSave(name.text.trim().toString()) }
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    Row(Modifier.fillMaxWidth().padding(start = 56.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        BasicTextField(
+            name, Modifier.weight(1f).focusRequester(focus).semantics { contentDescription = "Block name" },
+            textStyle = LocalTextStyle.current.copy(color = MaterialTheme.colorScheme.onBackground, fontWeight = FontWeight.Bold),
+            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary), lineLimits = TextFieldLineLimits.SingleLine,
+            keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences, imeAction = ImeAction.Done),
+            onKeyboardAction = { save() },
+        )
+        SaveButton(enabled = true, save)
+    }
 }
 
 @Composable
 private fun BlockDialog(block: Block, onClose: () -> Unit) {
     val context = LocalContext.current
     val db = Db.get(context)
-    val isNew = block.id == 0L
-    TextDialog(if (isNew) "New block" else "Rename block", block.name, "Name", onClose, required = true, extra = {
-        if (!isNew) TextButton({
-            db.deleteBlock(block)
-            refresh(context)
-            onClose()
-        }) { Text("Delete block, keep its tasks", color = MaterialTheme.colorScheme.error) }
-    }) {
+    val delete = {
+        db.deleteBlock(block)
+        refresh(context)
+        onClose()
+    }
+    TextDialog(
+        "Rename block", block.name, "Name", onClose, required = true,
+        onDelete = delete, deleteLabel = "Delete block, keep its tasks",
+    ) {
         db.save(block.copy(name = it))
         refresh(context)
         onClose()
@@ -309,7 +356,30 @@ private fun BlockDialog(block: Block, onClose: () -> Unit) {
 
 private fun State.label() = name.lowercase().replaceFirstChar(Char::uppercase)
 
-private fun Task.outcome() = listOf(state.label(), comment).filter { it.isNotEmpty() }.joinToString(": ")
+private val State.icon
+    get() = when (this) {
+        State.ACTIVE -> R.drawable.ic_circle
+        State.DONE -> R.drawable.ic_check
+        State.SKIPPED -> R.drawable.ic_skip
+        State.MISSED -> R.drawable.ic_missed
+    }
+
+/** Small grey text led by an icon that stands for [label]. */
+@Composable
+private fun IconText(icon: Int, label: String, text: String, modifier: Modifier = Modifier) =
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        Icon(painterResource(icon), label, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.outline)
+        if (text.isNotEmpty()) {
+            Spacer(Modifier.width(6.dp))
+            SmallGreyText(text)
+        }
+    }
+
+@Composable
+private fun StateText(state: State, text: String, modifier: Modifier = Modifier) = IconText(state.icon, state.label(), text, modifier)
+
+/** The day of a task and its comment. */
+private fun Task.dayAndComment() = listOf(date.format(dateYearFormat), comment).filter { it.isNotEmpty() }.joinToString("  ")
 
 private fun Task.saveChanges(db: Db, state: State, comment: String) {
     if (state != this.state) db.setState(listOf(id), state, LocalDateTime.now())
@@ -321,18 +391,24 @@ private fun Task.saveChanges(db: Db, state: State, comment: String) {
 private fun TaskFields(
     task: Task, hasThread: Boolean, state: State, onState: (State) -> Unit, comment: String, onComment: (String) -> Unit,
 ) {
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        State.entries.filter { it != State.ACTIVE || hasThread || task.state == State.ACTIVE }
-            .forEach { FilterChip(state == it, { onState(it) }, { Text(it.label()) }) }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        State.entries.filter { it != State.ACTIVE || hasThread || task.state == State.ACTIVE }.forEach {
+            IconToggleButton(
+                state == it, { _ -> onState(it) },
+                colors = IconButtonDefaults.iconToggleButtonColors(
+                    contentColor = MaterialTheme.colorScheme.outline, checkedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                ),
+            ) { Icon(painterResource(it.icon), it.label()) }
+        }
+        Text(state.label(), Modifier.padding(start = 8.dp), style = MaterialTheme.typography.bodyMedium)
     }
     OutlinedTextField(
-        comment, onComment, Modifier.fillMaxWidth(), label = { Text("Comment") },
+        comment, onComment, Modifier.fillMaxWidth(), placeholder = { Text("Add comment") },
+        leadingIcon = { Icon(painterResource(R.drawable.ic_edit), null, Modifier.size(20.dp)) },
         keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences),
     )
-    Text(
-        "Created ${task.createdAt.format(momentFormat)}\nState changed ${task.changedAt.format(momentFormat)}",
-        style = MaterialTheme.typography.bodySmall,
-    )
+    IconText(R.drawable.ic_add, "Created", task.createdAt.format(momentFormat))
+    IconText(R.drawable.ic_history, "State changed", task.changedAt.format(momentFormat))
 }
 
 /** The task-only window. */
@@ -352,13 +428,12 @@ private fun TaskDialog(task: Task, onClose: () -> Unit) {
             }
         },
         confirmButton = {
-            TextButton({
+            DialogButtons(onClose, {
                 task.saveChanges(db, state, comment)
                 refresh(context)
                 onClose()
-            }) { Text("Save") }
+            })
         },
-        dismissButton = { TextButton(onClose) { Text("Cancel") } },
     )
 }
 
@@ -437,8 +512,8 @@ fun AllScreen(cross: () -> Float, go: (Screen) -> Unit) {
             Column {
                 Text(thread.summary() + " at ${thread.time}")
                 newest[thread.id]?.takeIf { it.state != State.ACTIVE }?.let {
-                    val next = thread.nextAfter(it.date)?.let { date -> ", next on ${date.format(dateFormat)}" }.orEmpty()
-                    Text(it.state.label() + next, color = MaterialTheme.colorScheme.primary)
+                    val next = thread.nextAfter(it.date)?.let { date -> "Next on ${date.format(dateFormat)}" }.orEmpty()
+                    StateText(it.state, next, Modifier.padding(top = 2.dp))
                 }
             }
         },
@@ -465,10 +540,15 @@ fun AllScreen(cross: () -> Float, go: (Screen) -> Unit) {
                     threads.filter { it.blockId == block.id }.forEach { ThreadRow(it) }
                 }
             }
-            if (past.isNotEmpty()) item { SectionTitle("Past tasks") }
+            if (past.isNotEmpty()) item {
+                Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(painterResource(R.drawable.ic_history), "Past tasks", Modifier.size(20.dp), tint = MaterialTheme.colorScheme.outline)
+                    HorizontalDivider(Modifier.padding(start = 12.dp), color = MaterialTheme.colorScheme.outline)
+                }
+            }
             items(past) { task ->
                 ListItem(
-                    supportingContent = { Text("${task.date.format(dateYearFormat)}, ${task.outcome()}") },
+                    supportingContent = { StateText(task.state, task.dayAndComment()) },
                     modifier = Modifier.clickable { viewing = task },
                 ) { Text(task.name) }
             }
@@ -484,21 +564,26 @@ private fun SectionTitle(title: String, modifier: Modifier = Modifier) =
     Text(title, modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), style = MaterialTheme.typography.titleMedium)
 
 @Composable
+private fun PickerButton(icon: Int, label: String, text: String, onClick: () -> Unit) = OutlinedButton(onClick) {
+    Icon(painterResource(icon), label, Modifier.size(18.dp))
+    Text(text, Modifier.padding(start = 8.dp))
+}
+
+@Composable
 private fun TimeButton(time: LocalTime, onPick: (LocalTime) -> Unit) {
     var open by remember { mutableStateOf(false) }
-    OutlinedButton({ open = true }) { Text("Notify from $time") }
+    PickerButton(R.drawable.ic_bell, "Notify from", "$time") { open = true }
     if (open) {
         val state = rememberTimePickerState(time.hour, time.minute, is24Hour = true)
         AlertDialog(
             onDismissRequest = { open = false },
             text = { TimePicker(state) },
             confirmButton = {
-                TextButton({
+                DialogButtons({ open = false }, {
                     onPick(LocalTime.of(state.hour, state.minute))
                     open = false
-                }) { Text("OK") }
+                })
             },
-            dismissButton = { TextButton({ open = false }) { Text("Cancel") } },
         )
     }
 }
@@ -506,19 +591,18 @@ private fun TimeButton(time: LocalTime, onPick: (LocalTime) -> Unit) {
 @Composable
 private fun DateButton(label: String, date: LocalDate, onPick: (LocalDate) -> Unit) {
     var open by remember { mutableStateOf(false) }
-    OutlinedButton({ open = true }) { Text("$label ${date.format(dateYearFormat)}") }
+    PickerButton(R.drawable.ic_calendar, label, date.format(dateYearFormat)) { open = true }
     if (open) {
         // The picker works in UTC midnights.
         val state = rememberDatePickerState(date.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli())
         DatePickerDialog(
             onDismissRequest = { open = false },
             confirmButton = {
-                TextButton({
+                DialogButtons({ open = false }, {
                     state.selectedDateMillis?.let { onPick(Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate()) }
                     open = false
-                }) { Text("OK") }
+                })
             },
-            dismissButton = { TextButton({ open = false }) { Text("Cancel") } },
         ) { DatePicker(state) }
     }
 }
@@ -551,15 +635,16 @@ fun EditScreen(original: TaskThread?, task: Task?, close: () -> Unit) {
     Scaffold(
         topBar = {
             TopAppBar(
-                { Text(if (original == null) "New task" else if (task == null) "Edit schedule" else "Edit task") },
-                navigationIcon = { TextButton(close) { Text("Cancel") } },
+                {},
+                navigationIcon = { IconButton(close) { Icon(painterResource(R.drawable.ic_back), "Back") } },
                 actions = {
-                    TextButton({
+                    if (original != null) TrashButton("Delete schedule") { deleting = true }
+                    SaveButton(thread.name.isNotBlank() && every > 0) {
                         task?.saveChanges(db, state, comment)
                         db.save(thread.copy(name = thread.name.trim(), every = every), LocalDateTime.now())
                         refresh(context)
                         close()
-                    }, enabled = thread.name.isNotBlank() && every > 0) { Text("Save") }
+                    }
                 },
             )
         },
@@ -574,15 +659,17 @@ fun EditScreen(original: TaskThread?, task: Task?, close: () -> Unit) {
             )
 
             if (task != null) {
-                Text("This task, ${task.date.format(dateFormat)}", style = MaterialTheme.typography.titleMedium)
+                Text(task.date.format(dateFormat), style = MaterialTheme.typography.titleMedium)
                 TaskFields(task, hasThread = true, state, { state = it }, comment, { comment = it })
                 HorizontalDivider()
-                Text("Schedule", style = MaterialTheme.typography.titleMedium)
             }
 
-            TimeButton(thread.time) { thread = thread.copy(time = it) }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TimeButton(thread.time) { thread = thread.copy(time = it) }
+                DateButton(if (thread.repeat == Repeat.ONCE) "On" else "Starting", thread.start) { thread = thread.copy(start = it) }
+            }
 
-            Text("Repeat", style = MaterialTheme.typography.titleSmall)
+            Icon(painterResource(R.drawable.ic_repeat), "Repeat", tint = MaterialTheme.colorScheme.outline)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 val names = mapOf(
                     Repeat.ONCE to "Once", Repeat.DAYS to "Every N days", Repeat.WEEKDAYS to "Days of week", Repeat.MONTHS to "Every N months",
@@ -602,18 +689,12 @@ fun EditScreen(original: TaskThread?, task: Task?, close: () -> Unit) {
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 )
             }
-            DateButton(if (thread.repeat == Repeat.ONCE) "On" else "Starting", thread.start) { thread = thread.copy(start = it) }
-
             if (history.isNotEmpty()) {
-                Text("History", style = MaterialTheme.typography.titleSmall)
+                Icon(painterResource(R.drawable.ic_history), "History", tint = MaterialTheme.colorScheme.outline)
                 history.take(100).forEach {
-                    Text(
-                        "${it.date.format(dateYearFormat)}: ${it.outcome()}",
-                        Modifier.fillMaxWidth().clickable { viewing = it }.padding(vertical = 12.dp),
-                    )
+                    StateText(it.state, it.dayAndComment(), Modifier.fillMaxWidth().clickable { viewing = it }.padding(vertical = 12.dp))
                 }
             }
-            if (original != null) TextButton({ deleting = true }) { Text("Delete schedule", color = MaterialTheme.colorScheme.error) }
         }
     }
 
@@ -621,14 +702,16 @@ fun EditScreen(original: TaskThread?, task: Task?, close: () -> Unit) {
     if (deleting && original != null) AlertDialog(
         onDismissRequest = { deleting = false },
         title = { Text("Delete this schedule?") },
-        text = { Text("Its active task is removed too. Finished and missed tasks stay under Past tasks.") },
+        text = { Text("Its active task is removed too. Its finished and missed tasks are kept.") },
         confirmButton = {
-            TextButton({
-                db.deleteThread(original.id)
-                refresh(context)
-                close()
-            }) { Text("Delete") }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                IconButton({ deleting = false }) { Icon(painterResource(R.drawable.ic_back), "Back") }
+                TrashButton("Delete") {
+                    db.deleteThread(original.id)
+                    refresh(context)
+                    close()
+                }
+            }
         },
-        dismissButton = { TextButton({ deleting = false }) { Text("Cancel") } },
     )
 }

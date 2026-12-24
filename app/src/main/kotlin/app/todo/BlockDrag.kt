@@ -6,6 +6,7 @@ import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -97,7 +98,7 @@ fun Modifier.dropTarget(drag: BlockDrag, blockId: Long): Modifier {
     DisposableEffect(blockId) { onDispose { drag.blocks.remove(blockId) } }
     val dragged = drag.dragged
     val isOver = drag.over == blockId
-    if (dragged?.isBlock == true) {
+    if (dragged?.isBlock == true && blockId != NO_BLOCK) {
         // A line on the side where the block will land.
         val line = MaterialTheme.colorScheme.primary
         val below = drag.order.indexOf(dragged.id) < drag.order.indexOf(blockId)
@@ -140,7 +141,7 @@ fun DragList(drag: BlockDrag, padding: PaddingValues, content: LazyListScope.() 
             )
         },
     ) {
-        LazyColumn(Modifier.fillMaxSize(), list, padding, userScrollEnabled = drag.dragged == null, content = content)
+        LazyColumn(Modifier.fillMaxSize().imePadding(), list, padding, userScrollEnabled = drag.dragged == null, content = content)
         drag.dragged?.let { item ->
             val lift = with(density) { Offset(-24.dp.toPx(), -56.dp.toPx()) }
             Surface(
