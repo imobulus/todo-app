@@ -62,7 +62,7 @@ import java.util.Locale
 import kotlinx.coroutines.delay
 
 private const val OPTIONS_MILLIS = 5000L
-private const val ACTIONS_MILLIS = 1000L
+private const val ACTIONS_MILLIS = 2000L
 
 /** Where the title of a new block is typed, as opposed to that of a new task in a block. */
 private const val NEW_BLOCK = -1L
