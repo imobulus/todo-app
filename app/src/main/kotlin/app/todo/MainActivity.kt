@@ -22,9 +22,12 @@ import androidx.core.app.NotificationManagerCompat
 import java.time.LocalDateTime
 
 sealed interface Screen {
+    val back: Screen get() = Current
+
     data object Current : Screen
     data object All : Screen
-    data class Edit(val thread: TaskThread?, val task: Task?, val back: Screen) : Screen
+    data class EditThread(val thread: TaskThread, val task: Task?, override val back: Screen) : Screen
+    data class EditBlock(val block: Block, override val back: Screen) : Screen
 }
 
 class MainActivity : ComponentActivity() {
@@ -40,12 +43,13 @@ class MainActivity : ComponentActivity() {
         setContent {
             MaterialTheme(if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()) {
                 // Lives above the screens so that the menu button can morph while they switch.
-                val onAll = screen == Screen.All || (screen as? Screen.Edit)?.back == Screen.All
+                val onAll = screen == Screen.All || screen.back == Screen.All
                 val cross by animateFloatAsState(if (onAll) 1f else 0f, tween(300))
                 when (val s = screen) {
                     Screen.Current -> CurrentScreen({ cross }, openedAt, notificationsOn, ::openNotificationSettings) { screen = it }
                     Screen.All -> AllScreen({ cross }) { screen = it }
-                    is Screen.Edit -> EditScreen(s.thread, s.task) { screen = s.back }
+                    is Screen.EditThread -> EditThreadScreen(s.thread, s.task) { screen = s.back }
+                    is Screen.EditBlock -> EditBlockScreen(s.block) { screen = s.back }
                 }
             }
         }

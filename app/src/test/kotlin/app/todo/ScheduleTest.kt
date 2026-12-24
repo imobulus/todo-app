@@ -12,7 +12,7 @@ class ScheduleTest {
     private fun d(s: String) = LocalDate.parse(s)
     private fun at(s: String) = LocalDateTime.parse(s)
     private fun task(start: String, repeat: Repeat, every: Int = 1) =
-        TaskThread(name = "t", time = evening, start = d(start), repeat = repeat, every = every)
+        Schedule(time = evening, start = d(start), repeat = repeat, every = every)
 
     @Test fun singleTaskNeverExpires() {
         val t = task("2026-01-10", Repeat.ONCE)
@@ -36,6 +36,17 @@ class ScheduleTest {
     @Test fun dayRunsFromFourToFour() {
         assertEquals(at("2026-01-10T04:00"), dayStart(at("2026-01-11T03:59")))
         assertEquals(at("2026-01-11T04:00"), dayStart(at("2026-01-11T04:00")))
+    }
+
+    @Test fun threadsFollowTheirBlockWhereTheyMatchIt() {
+        val today = d("2026-01-20")
+        val old = task("2026-01-10", Repeat.DAYS)
+        val new = Schedule(LocalTime.of(8, 0), d("2026-01-01"), Repeat.WEEKDAYS, 0b11)
+        assertEquals(new, old.copy(start = d("2026-01-15")).follow(old, new, today))
+        assertEquals(old.copy(repeat = Repeat.DAYS, every = 3, time = new.time), old.copy(every = 3).follow(old, new, today))
+        assertEquals(new.copy(time = LocalTime.NOON), old.copy(time = LocalTime.NOON).follow(old, new, today))
+        assertEquals(false, old.sameDays(old.copy(start = d("2026-02-01")), today))
+        assertEquals(today, task("2026-01-10", Repeat.ONCE).forNewThread(today).start)
     }
 
     @Test fun everyThreeDays() {

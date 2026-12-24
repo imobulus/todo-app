@@ -24,7 +24,7 @@ data class Task(
 
 /** A task with the thread it still belongs to: only while it is active, or on the day it was finished. */
 data class Item(val task: Task, val thread: TaskThread?, val block: Block?) {
-    val time: LocalTime get() = thread?.time ?: DAY_START
+    val time: LocalTime get() = thread?.schedule?.time ?: DAY_START
     val due: LocalDateTime get() = task.date.atTime(time)
     val done get() = task.state != State.ACTIVE
 }
@@ -32,7 +32,7 @@ data class Item(val task: Task, val thread: TaskThread?, val block: Block?) {
 private const val TASK_COLUMNS = "id, name, date, state, comment, created_at, changed_at"
 
 // shortcut: queries run on the main thread, move them off it if the list ever reaches many thousands of tasks
-class Db(context: Context, name: String?) : SQLiteOpenHelper(context, name, null, 4) {
+class Db(context: Context, name: String?) : SQLiteOpenHelper(context, name, null, 5) {
     companion object {
         private var instance: Db? = null
         fun get(context: Context) = instance ?: Db(context.applicationContext, "todo.db").also { instance = it }
@@ -42,7 +42,10 @@ class Db(context: Context, name: String?) : SQLiteOpenHelper(context, name, null
     override fun onOpen(db: SQLiteDatabase) = db.setForeignKeyConstraintsEnabled(true)
 
     override fun onCreate(db: SQLiteDatabase) {
-        db.execSQL("CREATE TABLE block(id INTEGER PRIMARY KEY, name TEXT NOT NULL, position INTEGER NOT NULL)")
+        db.execSQL(
+            "CREATE TABLE block(id INTEGER PRIMARY KEY, name TEXT NOT NULL, position INTEGER NOT NULL, " +
+                "time TEXT NOT NULL, start TEXT NOT NULL, repeat TEXT NOT NULL, every INTEGER NOT NULL)"
+        )
         db.execSQL(
             "CREATE TABLE thread(id INTEGER PRIMARY KEY, name TEXT NOT NULL, block_id INTEGER REFERENCES block(id), " +
                 "time TEXT NOT NULL, start TEXT NOT NULL, repeat TEXT NOT NULL, every INTEGER NOT NULL)"
@@ -76,14 +79,26 @@ class Db(context: Context, name: String?) : SQLiteOpenHelper(context, name, null
             )
             db.execSQL("DROP TABLE log")
         }
-        // Version 3 kept the notify time on the block; its threads take it over.
-        db.execSQL("UPDATE thread SET time = (SELECT time FROM block WHERE id = block_id) WHERE block_id IS NOT NULL")
-        db.execSQL("CREATE TABLE new_block(id INTEGER PRIMARY KEY, name TEXT NOT NULL, position INTEGER NOT NULL)")
-        db.execSQL( // in the order they were shown in
-            "INSERT INTO new_block SELECT id, name, (SELECT count(*) FROM block b WHERE b.time < block.time OR b.time = block.time AND b.id < block.id) FROM block"
+        if (oldVersion < 4) {
+            // Version 3 kept the notify time on the block; its threads take it over.
+            db.execSQL("UPDATE thread SET time = (SELECT time FROM block WHERE id = block_id) WHERE block_id IS NOT NULL")
+            db.execSQL("CREATE TABLE new_block(id INTEGER PRIMARY KEY, name TEXT NOT NULL, position INTEGER NOT NULL)")
+            db.execSQL( // in the order they were shown in
+                "INSERT INTO new_block SELECT id, name, (SELECT count(*) FROM block b WHERE b.time < block.time OR b.time = block.time AND b.id < block.id) FROM block"
+            )
+            db.execSQL("DROP TABLE block")
+            db.execSQL("ALTER TABLE new_block RENAME TO block")
+        }
+        // Version 4 had blocks without a schedule; they get the one of their first thread.
+        db.execSQL("ALTER TABLE block ADD COLUMN time TEXT NOT NULL DEFAULT '09:00'")
+        db.execSQL("ALTER TABLE block ADD COLUMN start TEXT NOT NULL DEFAULT '2026-01-01'")
+        db.execSQL("ALTER TABLE block ADD COLUMN repeat TEXT NOT NULL DEFAULT 'ONCE'")
+        db.execSQL("ALTER TABLE block ADD COLUMN every INTEGER NOT NULL DEFAULT 1")
+        db.execSQL(
+            "UPDATE block SET (time, start, repeat, every) = " +
+                "(SELECT time, start, repeat, every FROM thread WHERE block_id = block.id ORDER BY id LIMIT 1) " +
+                "WHERE id IN (SELECT block_id FROM thread)"
         )
-        db.execSQL("DROP TABLE block")
-        db.execSQL("ALTER TABLE new_block RENAME TO block")
     }
 
     private fun <T> query(sql: String, vararg args: Any, read: (Cursor) -> T): List<T> =
@@ -91,13 +106,15 @@ class Db(context: Context, name: String?) : SQLiteOpenHelper(context, name, null
 
     private fun exists(sql: String, vararg args: Any) = query(sql, *args) { true }.isNotEmpty()
 
-    fun blocks() = query("SELECT id, name FROM block ORDER BY position") { Block(it.getLong(0), it.getString(1)) }
+    fun blocks() = query("SELECT id, name, time, start, repeat, every FROM block ORDER BY position") {
+        Block(it.getLong(0), it.getString(1), readSchedule(it, 2))
+    }
+
+    private fun readSchedule(c: Cursor, i: Int) =
+        Schedule(LocalTime.parse(c.getString(i)), LocalDate.parse(c.getString(i + 1)), Repeat.valueOf(c.getString(i + 2)), c.getInt(i + 3))
 
     fun threads() = query("SELECT id, name, block_id, time, start, repeat, every FROM thread ORDER BY id") {
-        TaskThread(
-            it.getLong(0), it.getString(1), if (it.isNull(2)) null else it.getLong(2), LocalTime.parse(it.getString(3)),
-            LocalDate.parse(it.getString(4)), Repeat.valueOf(it.getString(5)), it.getInt(6),
-        )
+        TaskThread(it.getLong(0), it.getString(1), if (it.isNull(2)) null else it.getLong(2), readSchedule(it, 3))
     }
 
     private fun readTask(c: Cursor) = Task(
@@ -140,8 +157,8 @@ class Db(context: Context, name: String?) : SQLiteOpenHelper(context, name, null
         // Left over from a clock that was wrongly set ahead; they would block the real ones.
         execSQL("DELETE FROM task WHERE state = 'ACTIVE' AND date > ?", arrayOf<Any>("${now.toLocalDate()}"))
         for (thread in threads()) {
-            val date = thread.current(now) ?: continue
-            val once = thread.repeat == Repeat.ONCE
+            val date = thread.schedule.current(now) ?: continue
+            val once = thread.schedule.repeat == Repeat.ONCE
             // A later task can exist after the schedule was edited; do not go back behind it.
             val later = !once && exists("SELECT 1 FROM task WHERE thread_id = ? AND date > ?", thread.id, date)
             if (!later && !exists("SELECT 1 FROM task WHERE thread_id = ? AND date = ?", thread.id, date)) {
@@ -171,10 +188,26 @@ class Db(context: Context, name: String?) : SQLiteOpenHelper(context, name, null
         for (id in ids) execSQL("UPDATE task SET comment = ? WHERE id = ?", arrayOf<Any>(comment, id))
     }
 
-    fun save(block: Block): Long = put("block", block.id, ContentValues().apply {
-        put("name", block.name)
-        if (block.id == 0L) put("position", query("SELECT ifnull(max(position) + 1, 0) FROM block") { it.getInt(0) }.single())
-    })
+    /** Threads that have the block's schedule follow it. Call [generate] afterwards. */
+    fun save(block: Block, now: LocalDateTime): Long = transaction {
+        val old = blocks().find { it.id == block.id }?.schedule
+        val id = put("block", block.id, ContentValues().apply {
+            put("name", block.name)
+            put(block.schedule)
+            if (old == null) put("position", query("SELECT ifnull(max(position) + 1, 0) FROM block") { it.getInt(0) }.single())
+        })
+        if (old != null && old != block.schedule) for (thread in threads()) if (thread.blockId == id) {
+            save(thread.copy(schedule = thread.schedule.follow(old, block.schedule, now.toLocalDate())), now)
+        }
+        id
+    }
+
+    private fun ContentValues.put(schedule: Schedule) {
+        put("time", "${schedule.time}")
+        put("start", "${schedule.start}")
+        put("repeat", schedule.repeat.name)
+        put("every", schedule.every)
+    }
 
     /** Gives a block the place of another one; those in between shift by one. */
     fun moveBlock(id: Long, target: Long) = transaction {
@@ -190,14 +223,11 @@ class Db(context: Context, name: String?) : SQLiteOpenHelper(context, name, null
     }
 
     /** Call [generate] afterwards. */
-    fun save(thread: TaskThread, now: LocalDateTime) = transaction {
+    fun save(thread: TaskThread, now: LocalDateTime): Long = transaction {
         val id = put("thread", thread.id, ContentValues().apply {
             put("name", thread.name)
             put("block_id", thread.blockId)
-            put("time", "${thread.time}")
-            put("start", "${thread.start}")
-            put("repeat", thread.repeat.name)
-            put("every", thread.every)
+            put(thread.schedule)
         })
         // Today's task follows a rename, older ones keep the name they had.
         execSQL(
@@ -205,10 +235,11 @@ class Db(context: Context, name: String?) : SQLiteOpenHelper(context, name, null
             arrayOf<Any>(thread.name, id, "${dayStart(now)}"),
         )
         // An active task on a day the new schedule leaves out is withdrawn, or kept as skipped if it has a comment.
-        for (task in tasksOf(id)) if (task.state == State.ACTIVE && thread.lastOn(task.date) != task.date) {
+        for (task in tasksOf(id)) if (task.state == State.ACTIVE && thread.schedule.lastOn(task.date) != task.date) {
             if (task.comment.isEmpty()) execSQL("DELETE FROM task WHERE id = ?", arrayOf<Any>(task.id))
             else setState(listOf(task.id), State.SKIPPED, now)
         }
+        id
     }
 
     private fun put(table: String, id: Long, values: ContentValues): Long {
@@ -229,11 +260,10 @@ class Db(context: Context, name: String?) : SQLiteOpenHelper(context, name, null
         execSQL("DELETE FROM block WHERE id = ?", arrayOf<Any>(block.id))
     }
 
-    private fun transaction(body: SQLiteDatabase.() -> Unit) = writableDatabase.run {
+    private fun <T> transaction(body: SQLiteDatabase.() -> T): T = writableDatabase.run {
         beginTransaction()
         try {
-            body()
-            setTransactionSuccessful()
+            body().also { setTransactionSuccessful() }
         } finally {
             endTransaction()
         }

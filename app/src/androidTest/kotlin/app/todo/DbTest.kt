@@ -19,8 +19,12 @@ class DbTest {
     private fun d(s: String) = LocalDate.parse(s)
     private fun at(s: String) = LocalDateTime.parse(s)
     private fun add(repeat: Repeat, start: String = "2026-01-05", every: Int = 1): TaskThread {
-        db.save(TaskThread(name = "t", time = LocalTime.of(9, 0), start = d(start), repeat = repeat, every = every), at("2026-01-05T08:00"))
+        db.save(TaskThread(name = "t", schedule = Schedule(LocalTime.of(9, 0), d(start), repeat, every)), at("2026-01-05T08:00"))
         return db.threads().last()
+    }
+    private fun addBlock(name: String): Block {
+        db.save(Block(name = name, schedule = Schedule(LocalTime.of(9, 0), d("2026-01-05"), Repeat.DAYS)), at("2026-01-05T08:00"))
+        return db.blocks().last()
     }
     private fun states(threadId: Long) = db.tasksOf(threadId).map { "${it.date} ${it.state}" }
 
@@ -78,7 +82,7 @@ class DbTest {
         val t = add(Repeat.ONCE)
         val now = at("2026-01-05T08:00")
         db.generate(now)
-        db.save(t.copy(start = d("2026-01-08")), now)
+        db.save(t.copy(schedule = t.schedule.copy(start = d("2026-01-08"))), now)
         db.generate(now)
         assertEquals(emptyList<String>(), states(t.id))
         db.generate(at("2026-01-08T04:00"))
@@ -90,7 +94,7 @@ class DbTest {
         val now = at("2026-01-05T08:00")
         db.generate(now)
         db.setComment(db.items(now).map { it.task.id }, "line busy")
-        db.save(t.copy(start = d("2026-01-04")), now) // also covers moving to an earlier day
+        db.save(t.copy(schedule = t.schedule.copy(start = d("2026-01-04"))), now) // also covers moving to an earlier day
         db.generate(now)
         assertEquals(listOf("2026-01-05 SKIPPED", "2026-01-04 ACTIVE"), states(t.id))
         assertEquals("line busy", db.tasksOf(t.id).first().comment)
@@ -122,15 +126,30 @@ class DbTest {
 
     @Test fun blocksOnlyGroup() {
         val t = add(Repeat.DAYS)
-        val block = Block(db.save(Block(name = "b")), "b")
+        val block = addBlock("b")
         db.setBlock(t.id, block.id)
         assertEquals(t.copy(blockId = block.id), db.threads().single())
         db.deleteBlock(block)
         assertEquals(t, db.threads().single())
     }
 
+    @Test fun changingBlockScheduleMovesMatchingThreads() {
+        val now = at("2026-01-05T08:00")
+        val block = addBlock("b")
+        val same = add(Repeat.DAYS).also { db.setBlock(it.id, block.id) }
+        val other = add(Repeat.DAYS, every = 5).also { db.setBlock(it.id, block.id) }
+        val outside = add(Repeat.DAYS)
+        val new = block.schedule.copy(time = LocalTime.of(21, 0), repeat = Repeat.WEEKDAYS, every = 0b1)
+        db.save(block.copy(name = "c", schedule = new), now)
+        val threads = db.threads().associate { it.id to it.schedule }
+        assertEquals(new, threads[same.id])
+        assertEquals(other.schedule.copy(time = LocalTime.of(21, 0)), threads[other.id])
+        assertEquals(outside.schedule, threads[outside.id])
+        assertEquals(listOf("c"), db.blocks().map { it.name })
+    }
+
     @Test fun movingBlocks() {
-        val (a, b, c) = listOf("a", "b", "c").map { db.save(Block(name = it)) }
+        val (a, b, c) = listOf("a", "b", "c").map { addBlock(it).id }
         fun order() = db.blocks().joinToString("") { it.name }
         db.moveBlock(a, c)
         assertEquals("bca", order())
@@ -139,7 +158,7 @@ class DbTest {
         db.moveBlock(b, b)
         assertEquals("abc", order())
         db.moveBlock(c, a)
-        db.save(Block(name = "d"))
+        addBlock("d")
         assertEquals("cabd", order())
     }
 
@@ -161,8 +180,9 @@ class DbTest {
             it.version = 3
         }
         Db(context, "old.db").use { upgraded ->
-            assertEquals(listOf(3L to LocalTime.of(21, 0), null to LocalTime.of(10, 0)), upgraded.threads().map { it.blockId to it.time })
-            assertEquals(listOf(Block(4, "Morning"), Block(3, "Evening")), upgraded.blocks())
+            assertEquals(listOf(3L to LocalTime.of(21, 0), null to LocalTime.of(10, 0)), upgraded.threads().map { it.blockId to it.schedule.time })
+            assertEquals(listOf("Morning" to Repeat.ONCE, "Evening" to Repeat.DAYS), upgraded.blocks().map { it.name to it.schedule.repeat })
+            assertEquals(upgraded.threads().first().schedule, upgraded.blocks().last().schedule)
             assertEquals("ok", upgraded.tasksOf(7).single().comment)
             upgraded.deleteThread(7) // foreign keys must be back on
             assertEquals(1, upgraded.pastTasks().size)
@@ -190,7 +210,7 @@ class DbTest {
             }
             Db(context, "old.db").use { upgraded ->
                 upgraded.generate(at("2026-01-06T08:00"))
-                assertEquals(1L to LocalTime.of(21, 0), upgraded.threads().single().let { it.blockId to it.time })
+                assertEquals(1L to LocalTime.of(21, 0), upgraded.threads().single().let { it.blockId to it.schedule.time })
                 val (new, past) = upgraded.tasksOf(7)
                 assertEquals("Floss 2026-01-06 ACTIVE", "${new.name} ${new.date} ${new.state}")
                 assertEquals("Floss 2026-01-05 SKIPPED ill 2026-01-05T12:00", "${past.name} ${past.date} ${past.state} ${past.comment} ${past.changedAt}")
