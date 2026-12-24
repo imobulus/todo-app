@@ -3,6 +3,12 @@
 package app.todo
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -14,9 +20,13 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
@@ -40,38 +50,39 @@ private val dateYearFormat = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.EN
 private typealias Key = Pair<Long, LocalDate>
 
 @Composable
-fun CurrentScreen(notificationsOn: Boolean, openSettings: () -> Unit, go: (Screen) -> Unit) {
+fun CurrentScreen(openedAt: LocalDateTime, notificationsOn: Boolean, openSettings: () -> Unit, go: (Screen) -> Unit) {
     val context = LocalContext.current
     val db = Db.get(context)
     val items = remember(version) { db.items(LocalDateTime.now()) }
     val completed = remember(version) { db.tickedSince(dayStart(LocalDateTime.now())) }
     var showCompleted by remember { mutableStateOf(false) }
 
-    // Just-ticked tasks stay visible until OPTIONS_MILLIS after the last tap, then all leave together,
-    // so rows do not move while several are being ticked. Each set is one tick: a single task or a block.
-    var ticked by remember { mutableStateOf(listOf<Set<Key>>()) }
+    // Ticks whose "Skipped" and "Add comment" are showing, until OPTIONS_MILLIS after the last tap.
+    // Each set is one tick: a single task or a block.
+    var options by remember { mutableStateOf(listOf<Set<Key>>()) }
     var taps by remember { mutableIntStateOf(0) }
     var commenting by remember { mutableStateOf<Set<Key>?>(null) }
     LaunchedEffect(taps, commenting) {
         if (commenting == null) {
             delay(OPTIONS_MILLIS)
-            ticked = emptyList()
+            options = emptyList()
         }
     }
 
-    val visible = items.filter { it.log == null || ticked.any { set -> it.key in set } }
+    // Ticked tasks keep their place until the app is opened again, so nothing moves under a finger.
+    val visible = items.filter { it.log == null || it.log.doneAt >= openedAt }
 
     fun tick(list: List<Item>) {
         val open = list.filter { it.log == null }
         db.saveLogs(open.map { Log(it.task.id, it.date, false, "", LocalDateTime.now()) })
-        ticked = ticked + listOf(open.map { it.key }.toSet())
+        options = options + listOf(open.map { it.key }.toSet())
         taps++
         refresh(context)
     }
 
     fun untick(keys: Set<Key>) {
         db.deleteLogs(keys)
-        ticked = ticked.map { it - keys }.filter { it.isNotEmpty() }
+        options = options.map { it - keys }.filter { it.isNotEmpty() }
         taps++
         refresh(context)
     }
@@ -98,21 +109,26 @@ fun CurrentScreen(notificationsOn: Boolean, openSettings: () -> Unit, go: (Scree
         }
     }
 
+    /** The options lie over the end of the row, so showing them never changes its height. */
     @Composable
-    fun TaskRow(item: Item, showTime: Boolean) = Row(
-        Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Checkbox(
-            item.log != null, { if (it) tick(listOf(item)) else untick(setOf(item.key)) },
-            Modifier.semantics { contentDescription = item.task.name },
-        )
-        Column(Modifier.weight(1f).clickable { go(Screen.Edit(item.task, Screen.Current)) }.padding(vertical = 8.dp)) {
-            Text(item.task.name, maxLines = 3, overflow = TextOverflow.Ellipsis)
-            val since = item.date.takeIf { it != LocalDate.now() }?.format(dateFormat)
-            val label = listOfNotNull(since, "${item.time}".takeIf { showTime }).joinToString(" ")
-            if (label.isNotEmpty()) Text(label, style = MaterialTheme.typography.bodySmall)
+    fun TickRow(
+        text: String, label: String, done: Boolean, onTick: (Boolean) -> Unit, optionKeys: Set<Key>?,
+        modifier: Modifier = Modifier, bold: Boolean = false, onClick: (() -> Unit)? = null,
+    ) = Box(modifier.fillMaxWidth().padding(horizontal = 8.dp), contentAlignment = Alignment.CenterEnd) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(done, onTick, Modifier.semantics { contentDescription = label })
+            Box(Modifier.weight(1f).clickable(enabled = onClick != null) { onClick?.invoke() }.padding(vertical = 8.dp)) {
+                TickText(text, done, bold)
+            }
         }
-        ticked.find { it == setOf(item.key) }?.let { Options(it) }
+        // Keeps the buttons filled in while they fade out.
+        var lastKeys by remember { mutableStateOf(emptySet<Key>()) }
+        if (optionKeys != null) lastKeys = optionKeys
+        AnimatedVisibility(optionKeys != null, enter = fadeIn(), exit = fadeOut()) {
+            Row(Modifier.background(MaterialTheme.colorScheme.background), verticalAlignment = Alignment.CenterVertically) {
+                Options(lastKeys)
+            }
+        }
     }
 
     Scaffold(
@@ -132,30 +148,28 @@ fun CurrentScreen(notificationsOn: Boolean, openSettings: () -> Unit, go: (Scree
             val groups = visible.groupBy { it.block?.let { b -> "block ${b.id}" } ?: "task ${it.task.id}" }.toList()
             items(groups.sortedBy { it.second.first().time }, key = { it.first }) { (_, group) ->
                 val block = group.first().block
-                Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
+                Column(Modifier.padding(vertical = 4.dp)) {
                     if (block != null) {
                         val keys = group.map { it.key }.toSet()
-                        Row(
-                            Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Checkbox(
-                                group.all { it.log != null }, { if (it) tick(group) else untick(keys) },
-                                Modifier.semantics { contentDescription = "Whole block ${block.name}" },
-                            )
-                            Column(Modifier.weight(1f)) {
-                                Text(block.name, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                Text("${block.time}", style = MaterialTheme.typography.bodySmall)
-                            }
-                            ticked.find { it.size > 1 && keys.containsAll(it) }?.let { Options(it) }
-                        }
-                        HorizontalDivider()
+                        val done = group.all { it.log != null }
+                        TickRow(
+                            block.name, "Whole block ${block.name}", done, { if (it) tick(group) else untick(keys) },
+                            options.find { it.size > 1 && keys.containsAll(it) }, bold = true,
+                        )
                     }
-                    group.forEach { TaskRow(it, showTime = block == null) }
+                    group.forEach { item ->
+                        TickRow(
+                            item.task.name, item.task.name, item.log != null,
+                            { if (it) tick(listOf(item)) else untick(setOf(item.key)) },
+                            options.find { it == setOf(item.key) },
+                            Modifier.padding(start = if (block != null) 24.dp else 0.dp),
+                            onClick = { go(Screen.Edit(item.task, Screen.Current)) },
+                        )
+                    }
                 }
             }
-            // Tasks ticked in the last few seconds are still in the list above.
-            val finished = completed.filter { (task, log) -> ticked.none { (task.id to log.date) in it } }
+            val shown = visible.map { it.key }.toSet()
+            val finished = completed.filter { (task, log) -> (task.id to log.date) !in shown }
             if (finished.isNotEmpty()) item {
                 Text(
                     "${if (showCompleted) "▾" else "▸"} Completed today (${finished.size})",
@@ -169,7 +183,7 @@ fun CurrentScreen(notificationsOn: Boolean, openSettings: () -> Unit, go: (Scree
                 Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(true, { untick(setOf(task.id to log.date)) }, Modifier.semantics { contentDescription = task.name })
                     Column(Modifier.weight(1f).clickable { go(Screen.Edit(task, Screen.Current)) }.padding(vertical = 8.dp)) {
-                        Text(task.name, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                        TickText(task.name, done = true)
                         val status = if (log.skipped) "Skipped" else "Done"
                         Text(
                             listOf(status, log.comment).filter { it.isNotEmpty() }.joinToString(": "),
@@ -199,6 +213,27 @@ fun CurrentScreen(notificationsOn: Boolean, openSettings: () -> Unit, go: (Scree
             dismissButton = { TextButton({ commenting = null }) { Text("Cancel") } },
         )
     }
+}
+
+/** Fades the text and draws a line through it as [done] changes. */
+@Composable
+private fun TickText(text: String, done: Boolean, bold: Boolean = false) {
+    val progress by animateFloatAsState(if (done) 1f else 0f, tween(300))
+    var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    val color = LocalContentColor.current
+    Text(
+        text,
+        Modifier.graphicsLayer { alpha = 1f - 0.5f * progress }.drawWithContent {
+            drawContent()
+            val lines = layout
+            if (progress > 0f && lines != null) for (i in 0 until lines.lineCount) {
+                val y = (lines.getLineTop(i) + lines.getLineBottom(i)) / 2
+                val left = lines.getLineLeft(i)
+                drawLine(color, Offset(left, y), Offset(left + (lines.getLineRight(i) - left) * progress, y), 1.5.dp.toPx())
+            }
+        },
+        fontWeight = if (bold) FontWeight.Bold else null, maxLines = 3, overflow = TextOverflow.Ellipsis, onTextLayout = { layout = it },
+    )
 }
 
 private fun Task.summary(): String = when (repeat) {

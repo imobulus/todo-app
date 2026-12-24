@@ -17,6 +17,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.app.NotificationManagerCompat
+import java.time.LocalDateTime
 
 sealed interface Screen {
     data object Current : Screen
@@ -26,6 +27,7 @@ sealed interface Screen {
 
 class MainActivity : ComponentActivity() {
     private var screen by mutableStateOf<Screen>(Screen.Current)
+    private var openedAt by mutableStateOf(LocalDateTime.now())
     private var notificationsOn by mutableStateOf(true)
     private val askPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { refresh(this) }
 
@@ -36,12 +38,17 @@ class MainActivity : ComponentActivity() {
         setContent {
             MaterialTheme(if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()) {
                 when (val s = screen) {
-                    Screen.Current -> CurrentScreen(notificationsOn, ::openNotificationSettings) { screen = it }
+                    Screen.Current -> CurrentScreen(openedAt, notificationsOn, ::openNotificationSettings) { screen = it }
                     Screen.All -> AllScreen { screen = it }
                     is Screen.Edit -> EditScreen(s.task) { screen = s.back }
                 }
             }
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        openedAt = LocalDateTime.now()
     }
 
     override fun onResume() {
