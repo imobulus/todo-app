@@ -57,6 +57,10 @@ import java.util.Locale
 import kotlinx.coroutines.delay
 
 private const val OPTIONS_MILLIS = 5000L
+
+/** Lines up block titles that have no checkbox with the checkboxes of the others. */
+private val TITLE_START = 22.dp
+
 private val dateFormat = DateTimeFormatter.ofPattern("EEE d MMM", Locale.ENGLISH)
 private val dateYearFormat = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH)
 
@@ -200,7 +204,7 @@ fun CurrentScreen(cross: () -> Float, openedAt: LocalDateTime, notificationsOn: 
                     if (group.isEmpty()) {
                         Text(
                             block.name,
-                            handle.fillMaxWidth().clickable { editing = block }.padding(start = 56.dp, top = 14.dp, bottom = 14.dp),
+                            handle.fillMaxWidth().clickable { editing = block }.padding(start = TITLE_START, top = 14.dp, bottom = 14.dp),
                             color = MaterialTheme.colorScheme.outline,
                         )
                     } else {
@@ -323,7 +327,7 @@ private fun BlockNameField(onCancel: () -> Unit, onSave: (String) -> Unit) {
     val save = { onSave(name.text.trim().toString()) }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
-    Row(Modifier.fillMaxWidth().padding(start = 56.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().padding(start = TITLE_START, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         BasicTextField(
             name, Modifier.weight(1f).focusRequester(focus).semantics { contentDescription = "Block name" },
             textStyle = LocalTextStyle.current.copy(color = MaterialTheme.colorScheme.onBackground, fontWeight = FontWeight.Bold),
