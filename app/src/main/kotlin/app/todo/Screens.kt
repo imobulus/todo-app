@@ -8,6 +8,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -22,6 +23,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -51,7 +54,7 @@ private val dateYearFormat = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.EN
 private val momentFormat = DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm", Locale.ENGLISH)
 
 @Composable
-fun CurrentScreen(openedAt: LocalDateTime, notificationsOn: Boolean, openSettings: () -> Unit, go: (Screen) -> Unit) {
+fun CurrentScreen(cross: () -> Float, openedAt: LocalDateTime, notificationsOn: Boolean, openSettings: () -> Unit, go: (Screen) -> Unit) {
     val context = LocalContext.current
     val db = Db.get(context)
     val items = remember(version) { db.items(LocalDateTime.now()) }
@@ -141,9 +144,9 @@ fun CurrentScreen(openedAt: LocalDateTime, notificationsOn: Boolean, openSetting
 
     Scaffold(
         topBar = {
-            TopAppBar({ Text("Current tasks") }, actions = { TextButton({ go(Screen.All) }) { Text("All tasks") } })
+            TopAppBar({}, actions = { MenuButton(cross, "All tasks") { go(Screen.All) } })
         },
-        floatingActionButton = { ExtendedFloatingActionButton({ go(Screen.Edit(null, null, Screen.Current)) }) { Text("Add task") } },
+        floatingActionButton = { AddButton { go(Screen.Edit(null, null, Screen.Current)) } },
     ) { padding ->
         LazyColumn(Modifier.fillMaxSize(), contentPadding = padding) {
             if (!notificationsOn) item {
@@ -289,6 +292,26 @@ private fun TaskDialog(task: Task, onClose: () -> Unit) {
 }
 
 @Composable
+private fun AddButton(onClick: () -> Unit) = FloatingActionButton(onClick) { Icon(painterResource(R.drawable.ic_add), "Add task") }
+
+/** Three vertical lines when [cross] is 0, a cross when it is 1. */
+@Composable
+private fun MenuButton(cross: () -> Float, label: String, onClick: () -> Unit) =
+    IconButton(onClick, Modifier.semantics { contentDescription = label }) {
+        val color = LocalContentColor.current
+        Canvas(Modifier.size(24.dp)) {
+            val half = 8.dp.toPx()
+            for (side in -1..1) rotate(45f * side * cross()) {
+                val x = center.x + side * 6.dp.toPx() * (1 - cross())
+                drawLine(
+                    color, Offset(x, center.y - half), Offset(x, center.y + half), 2.dp.toPx(), StrokeCap.Round,
+                    alpha = if (side == 0) 1 - cross() else 1f,
+                )
+            }
+        }
+    }
+
+@Composable
 private fun SmallGreyText(text: String) = Text(
     text, color = MaterialTheme.colorScheme.outline, style = MaterialTheme.typography.bodySmall,
     maxLines = 2, overflow = TextOverflow.Ellipsis,
@@ -325,7 +348,7 @@ private fun TaskThread.summary(): String = when (repeat) {
 private fun DayOfWeek.short() = getDisplayName(TextStyle.SHORT, Locale.ENGLISH)
 
 @Composable
-fun AllScreen(go: (Screen) -> Unit) {
+fun AllScreen(cross: () -> Float, go: (Screen) -> Unit) {
     BackHandler { go(Screen.Current) }
     val db = Db.get(LocalContext.current)
     val blocks = remember(version) { db.blocks() }
@@ -339,11 +362,13 @@ fun AllScreen(go: (Screen) -> Unit) {
         topBar = {
             TopAppBar(
                 { Text("All tasks") },
-                navigationIcon = { TextButton({ go(Screen.Current) }) { Text("Back") } },
-                actions = { TextButton({ editing = Block(name = "", time = LocalTime.of(9, 0)) }) { Text("New block") } },
+                actions = {
+                    TextButton({ editing = Block(name = "", time = LocalTime.of(9, 0)) }) { Text("New block") }
+                    MenuButton(cross, "Back to current tasks") { go(Screen.Current) }
+                },
             )
         },
-        floatingActionButton = { ExtendedFloatingActionButton({ go(Screen.Edit(null, null, Screen.All)) }) { Text("Add task") } },
+        floatingActionButton = { AddButton { go(Screen.Edit(null, null, Screen.All)) } },
     ) { padding ->
         LazyColumn(Modifier.fillMaxSize(), contentPadding = padding) {
             fun section(title: String, content: List<TaskThread>, showTime: Boolean, onEdit: (() -> Unit)? = null) {

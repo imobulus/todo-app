@@ -9,6 +9,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
@@ -37,9 +39,12 @@ class MainActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT >= 33 && savedInstanceState == null) askPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         setContent {
             MaterialTheme(if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()) {
+                // Lives above the screens so that the menu button can morph while they switch.
+                val onAll = screen == Screen.All || (screen as? Screen.Edit)?.back == Screen.All
+                val cross by animateFloatAsState(if (onAll) 1f else 0f, tween(300))
                 when (val s = screen) {
-                    Screen.Current -> CurrentScreen(openedAt, notificationsOn, ::openNotificationSettings) { screen = it }
-                    Screen.All -> AllScreen { screen = it }
+                    Screen.Current -> CurrentScreen({ cross }, openedAt, notificationsOn, ::openNotificationSettings) { screen = it }
+                    Screen.All -> AllScreen({ cross }) { screen = it }
                     is Screen.Edit -> EditScreen(s.thread, s.task) { screen = s.back }
                 }
             }
