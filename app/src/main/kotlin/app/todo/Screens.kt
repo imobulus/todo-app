@@ -24,6 +24,7 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextLayoutResult
@@ -103,15 +104,15 @@ fun CurrentScreen(openedAt: LocalDateTime, notificationsOn: Boolean, openSetting
     fun Options(keys: Set<Long>) {
         val tasks = items.map { it.task }.filter { it.id in keys }
         val skipped = tasks.isNotEmpty() && tasks.all { it.state == State.SKIPPED }
-        Row(
-            Modifier.clickable { setSkipped(keys, !skipped) }.padding(end = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Checkbox(skipped, { setSkipped(keys, it) })
-            Text("Skipped", style = MaterialTheme.typography.labelLarge)
-        }
-        TextButton({ commenting = keys }, contentPadding = PaddingValues(horizontal = 8.dp)) {
-            Text(if (tasks.any { it.comment.isNotEmpty() }) "Edit comment" else "Add comment")
+        val grey = MaterialTheme.colorScheme.outline
+        IconToggleButton(
+            skipped, { setSkipped(keys, it) },
+            colors = IconButtonDefaults.iconToggleButtonColors(
+                contentColor = grey, checkedContentColor = grey, checkedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+            ),
+        ) { Icon(painterResource(R.drawable.ic_skip), "Skipped") }
+        IconButton({ commenting = keys }, colors = IconButtonDefaults.iconButtonColors(contentColor = grey)) {
+            Icon(painterResource(R.drawable.ic_edit), if (tasks.any { it.comment.isNotEmpty() }) "Edit comment" else "Add comment")
         }
     }
 
@@ -119,12 +120,13 @@ fun CurrentScreen(openedAt: LocalDateTime, notificationsOn: Boolean, openSetting
     @Composable
     fun TickRow(
         text: String, label: String, done: Boolean, onTick: (Boolean) -> Unit, optionKeys: Set<Long>?,
-        modifier: Modifier = Modifier, bold: Boolean = false, onClick: (() -> Unit)? = null,
+        modifier: Modifier = Modifier, bold: Boolean = false, comment: String = "", onClick: (() -> Unit)? = null,
     ) = Box(modifier.fillMaxWidth().padding(horizontal = 8.dp), contentAlignment = Alignment.CenterEnd) {
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
             Checkbox(done, onTick, Modifier.semantics { contentDescription = label })
-            Box(Modifier.weight(1f).clickable(enabled = onClick != null) { onClick?.invoke() }.padding(vertical = 8.dp)) {
+            Column(Modifier.weight(1f).clickable(enabled = onClick != null) { onClick?.invoke() }.padding(vertical = 8.dp)) {
                 TickText(text, done, bold)
+                if (comment.isNotEmpty()) SmallGreyText(comment)
             }
         }
         // Keeps the buttons filled in while they fade out.
@@ -169,6 +171,7 @@ fun CurrentScreen(openedAt: LocalDateTime, notificationsOn: Boolean, openSetting
                             { if (it) tick(listOf(item)) else untick(setOf(item.task.id)) },
                             options.find { it == setOf(item.task.id) },
                             Modifier.padding(start = if (block != null) 24.dp else 0.dp),
+                            comment = item.task.comment,
                             onClick = { open(item) },
                         )
                     }
@@ -194,7 +197,7 @@ fun CurrentScreen(openedAt: LocalDateTime, notificationsOn: Boolean, openSetting
                     )
                     Column(Modifier.weight(1f).clickable { open(item) }.padding(vertical = 8.dp)) {
                         TickText(item.task.name, done = true)
-                        Text(item.task.outcome(), style = MaterialTheme.typography.bodySmall)
+                        SmallGreyText(item.task.outcome())
                     }
                 }
             }
@@ -203,22 +206,28 @@ fun CurrentScreen(openedAt: LocalDateTime, notificationsOn: Boolean, openSetting
     }
 
     commenting?.let { keys ->
-        var text by remember { mutableStateOf(items.firstOrNull { it.task.id in keys }?.task?.comment.orEmpty()) }
+        val commented = items.filter { it.task.id in keys }
+        var text by remember { mutableStateOf(commented.firstOrNull()?.task?.comment.orEmpty()) }
         AlertDialog(
             onDismissRequest = { commenting = null },
-            title = { Text("Comment") },
+            title = { Text(commented.singleOrNull()?.task?.name ?: commented.firstOrNull()?.block?.name.orEmpty()) },
             text = {
-                OutlinedTextField(text, { text = it }, keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences))
+                OutlinedTextField(
+                    text, { text = it }, Modifier.fillMaxWidth(), placeholder = { Text("Add comment") },
+                    keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences),
+                )
             },
             confirmButton = {
-                TextButton({
-                    db.setComment(keys, text.trim())
-                    taps++
-                    refresh(context)
-                    commenting = null
-                }) { Text("Save") }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    IconButton({ commenting = null }) { Icon(painterResource(R.drawable.ic_back), "Back") }
+                    IconButton({
+                        db.setComment(keys, text.trim())
+                        taps++
+                        refresh(context)
+                        commenting = null
+                    }) { Icon(painterResource(R.drawable.ic_check), "Save", tint = MaterialTheme.colorScheme.primary) }
+                }
             },
-            dismissButton = { TextButton({ commenting = null }) { Text("Cancel") } },
         )
     }
     viewing?.let { TaskDialog(it) { viewing = null } }
@@ -278,6 +287,12 @@ private fun TaskDialog(task: Task, onClose: () -> Unit) {
         dismissButton = { TextButton(onClose) { Text("Cancel") } },
     )
 }
+
+@Composable
+private fun SmallGreyText(text: String) = Text(
+    text, color = MaterialTheme.colorScheme.outline, style = MaterialTheme.typography.bodySmall,
+    maxLines = 2, overflow = TextOverflow.Ellipsis,
+)
 
 /** Fades the text and draws a line through it as [done] changes. */
 @Composable
