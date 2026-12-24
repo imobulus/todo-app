@@ -1,0 +1,61 @@
+package app.todo
+
+import android.Manifest
+import android.content.Intent
+import android.os.Build
+import android.os.Bundle
+import android.provider.Settings
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.core.app.NotificationManagerCompat
+
+sealed interface Screen {
+    data object Current : Screen
+    data object All : Screen
+    data class Edit(val task: Task?, val back: Screen) : Screen
+}
+
+class MainActivity : ComponentActivity() {
+    private var screen by mutableStateOf<Screen>(Screen.Current)
+    private var notificationsOn by mutableStateOf(true)
+    private val askPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { refresh(this) }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        if (Build.VERSION.SDK_INT >= 33 && savedInstanceState == null) askPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        setContent {
+            MaterialTheme(if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()) {
+                when (val s = screen) {
+                    Screen.Current -> CurrentScreen(notificationsOn, ::openNotificationSettings) { screen = it }
+                    Screen.All -> AllScreen { screen = it }
+                    is Screen.Edit -> EditScreen(s.task) { screen = s.back }
+                }
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        notificationsOn = NotificationManagerCompat.from(this).areNotificationsEnabled()
+        refresh(this)
+    }
+
+    /** The notification was tapped: show the task list whatever was open. */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        screen = Screen.Current
+    }
+
+    private fun openNotificationSettings() =
+        startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
+}

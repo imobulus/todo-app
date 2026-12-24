@@ -1,0 +1,73 @@
+package app.todo
+
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.LocalTime
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class ScheduleTest {
+    private val evening = LocalTime.of(21, 0)
+    private fun d(s: String) = LocalDate.parse(s)
+    private fun at(s: String) = LocalDateTime.parse(s)
+    private fun task(start: String, repeat: Repeat, every: Int = 1) =
+        Task(name = "t", time = evening, start = d(start), repeat = repeat, every = every)
+
+    @Test fun singleTaskNeverExpires() {
+        val t = task("2026-01-10", Repeat.ONCE)
+        assertNull(t.current(at("2026-01-10T03:59"), evening))
+        assertEquals(d("2026-01-10"), t.current(at("2026-01-10T04:00"), evening))
+        assertEquals(d("2026-01-10"), t.current(at("2027-06-01T12:00"), evening))
+        assertNull(t.nextAfter(d("2026-01-10")))
+    }
+
+    @Test fun dailyTaskExpiresAtNextRepeat() {
+        val t = task("2026-01-10", Repeat.DAYS)
+        assertEquals(d("2026-01-10"), t.current(at("2026-01-11T00:30"), evening))
+        assertEquals(d("2026-01-11"), t.current(at("2026-01-11T04:00"), evening))
+    }
+
+    @Test fun timeBeforeDayStartAppearsAtThatTime() {
+        val t = task("2026-01-10", Repeat.DAYS)
+        assertEquals(d("2026-01-11"), t.current(at("2026-01-11T02:00"), LocalTime.of(2, 0)))
+    }
+
+    @Test fun everyThreeDays() {
+        val t = task("2026-01-10", Repeat.DAYS, 3)
+        assertEquals(d("2026-01-13"), t.lastOn(d("2026-01-15")))
+        assertEquals(d("2026-01-16"), t.nextAfter(d("2026-01-13")))
+    }
+
+    @Test fun weekdays() {
+        val t = task("2026-01-06", Repeat.WEEKDAYS, 0b10001) // Mon and Fri, starting on a Tuesday
+        assertNull(t.lastOn(d("2026-01-08")))
+        assertEquals(d("2026-01-09"), t.nextAfter(d("2026-01-01")))
+        assertEquals(d("2026-01-12"), t.nextAfter(d("2026-01-09")))
+        assertEquals(d("2026-01-09"), t.lastOn(d("2026-01-11")))
+    }
+
+    @Test fun monthEndIsClampedAndRecovers() {
+        val t = task("2026-01-31", Repeat.MONTHS)
+        assertEquals(d("2026-01-31"), t.lastOn(d("2026-02-27")))
+        assertEquals(d("2026-02-28"), t.lastOn(d("2026-02-28")))
+        assertEquals(d("2026-03-31"), t.nextAfter(d("2026-02-28")))
+        assertEquals(d("2026-02-28"), t.lastOn(d("2026-03-30")))
+    }
+
+    /** lastOn and nextAfter must agree for every rule, or tasks would expire at the wrong time. */
+    @Test fun lastAndNextAgree() {
+        val rules = listOf(
+            task("2026-01-31", Repeat.MONTHS), task("2026-01-30", Repeat.MONTHS, 5),
+            task("2026-01-06", Repeat.WEEKDAYS, 0b0100100), task("2026-01-06", Repeat.DAYS, 4),
+        )
+        for (t in rules) {
+            var last: LocalDate? = null
+            for (i in 0L..1500L) {
+                val day = d("2026-01-01").plusDays(i)
+                if (t.nextAfter(day.minusDays(1)) == day) last = day
+                assertEquals("$t on $day", last, t.lastOn(day))
+            }
+        }
+    }
+}
