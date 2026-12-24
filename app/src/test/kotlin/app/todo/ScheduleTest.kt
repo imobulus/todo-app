@@ -33,6 +33,11 @@ class ScheduleTest {
         assertEquals(d("2026-01-11"), t.current(at("2026-01-11T02:00"), LocalTime.of(2, 0)))
     }
 
+    @Test fun dayRunsFromFourToFour() {
+        assertEquals(at("2026-01-10T04:00"), dayStart(at("2026-01-11T03:59")))
+        assertEquals(at("2026-01-11T04:00"), dayStart(at("2026-01-11T04:00")))
+    }
+
     @Test fun everyThreeDays() {
         val t = task("2026-01-10", Repeat.DAYS, 3)
         assertEquals(d("2026-01-13"), t.lastOn(d("2026-01-15")))

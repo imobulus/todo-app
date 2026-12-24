@@ -44,6 +44,8 @@ fun CurrentScreen(notificationsOn: Boolean, openSettings: () -> Unit, go: (Scree
     val context = LocalContext.current
     val db = Db.get(context)
     val items = remember(version) { db.items(LocalDateTime.now()) }
+    val completed = remember(version) { db.tickedSince(dayStart(LocalDateTime.now())) }
+    var showCompleted by remember { mutableStateOf(false) }
 
     // Just-ticked tasks stay visible until OPTIONS_MILLIS after the last tap, then all leave together,
     // so rows do not move while several are being ticked. Each set is one tick: a single task or a block.
@@ -61,14 +63,13 @@ fun CurrentScreen(notificationsOn: Boolean, openSettings: () -> Unit, go: (Scree
 
     fun tick(list: List<Item>) {
         val open = list.filter { it.log == null }
-        db.saveLogs(open.map { Log(it.task.id, it.date, false, "") })
+        db.saveLogs(open.map { Log(it.task.id, it.date, false, "", LocalDateTime.now()) })
         ticked = ticked + listOf(open.map { it.key }.toSet())
         taps++
         refresh(context)
     }
 
-    fun untick(list: List<Item>) {
-        val keys = list.map { it.key }.toSet()
+    fun untick(keys: Set<Key>) {
         db.deleteLogs(keys)
         ticked = ticked.map { it - keys }.filter { it.isNotEmpty() }
         taps++
@@ -102,7 +103,7 @@ fun CurrentScreen(notificationsOn: Boolean, openSettings: () -> Unit, go: (Scree
         Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
         Checkbox(
-            item.log != null, { if (it) tick(listOf(item)) else untick(listOf(item)) },
+            item.log != null, { if (it) tick(listOf(item)) else untick(setOf(item.key)) },
             Modifier.semantics { contentDescription = item.task.name },
         )
         Column(Modifier.weight(1f).clickable { go(Screen.Edit(item.task, Screen.Current)) }.padding(vertical = 8.dp)) {
@@ -133,24 +134,48 @@ fun CurrentScreen(notificationsOn: Boolean, openSettings: () -> Unit, go: (Scree
                 val block = group.first().block
                 Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
                     if (block != null) {
+                        val keys = group.map { it.key }.toSet()
                         Row(
                             Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Checkbox(
-                                group.all { it.log != null }, { if (it) tick(group) else untick(group) },
+                                group.all { it.log != null }, { if (it) tick(group) else untick(keys) },
                                 Modifier.semantics { contentDescription = "Whole block ${block.name}" },
                             )
                             Column(Modifier.weight(1f)) {
                                 Text(block.name, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                 Text("${block.time}", style = MaterialTheme.typography.bodySmall)
                             }
-                            val keys = group.map { it.key }.toSet()
                             ticked.find { it.size > 1 && keys.containsAll(it) }?.let { Options(it) }
                         }
                         HorizontalDivider()
                     }
                     group.forEach { TaskRow(it, showTime = block == null) }
+                }
+            }
+            // Tasks ticked in the last few seconds are still in the list above.
+            val finished = completed.filter { (task, log) -> ticked.none { (task.id to log.date) in it } }
+            if (finished.isNotEmpty()) item {
+                Text(
+                    "${if (showCompleted) "▾" else "▸"} Completed today (${finished.size})",
+                    Modifier.fillMaxWidth()
+                        .clickable(onClickLabel = if (showCompleted) "Collapse" else "Expand") { showCompleted = !showCompleted }
+                        .padding(horizontal = 20.dp, vertical = 14.dp),
+                    style = MaterialTheme.typography.titleSmall,
+                )
+            }
+            if (showCompleted) items(finished) { (task, log) ->
+                Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(true, { untick(setOf(task.id to log.date)) }, Modifier.semantics { contentDescription = task.name })
+                    Column(Modifier.weight(1f).clickable { go(Screen.Edit(task, Screen.Current)) }.padding(vertical = 8.dp)) {
+                        Text(task.name, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                        val status = if (log.skipped) "Skipped" else "Done"
+                        Text(
+                            listOf(status, log.comment).filter { it.isNotEmpty() }.joinToString(": "),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
                 }
             }
             item { Spacer(Modifier.height(88.dp)) } // keeps the last row clear of the button

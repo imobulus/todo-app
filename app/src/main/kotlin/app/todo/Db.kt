@@ -9,8 +9,10 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
 
-/** One finished occurrence of a task. */
-data class Log(val taskId: Long, val date: LocalDate, val skipped: Boolean, val comment: String)
+/** One finished occurrence of a task: due on [date], ticked at [doneAt]. */
+data class Log(val taskId: Long, val date: LocalDate, val skipped: Boolean, val comment: String, val doneAt: LocalDateTime)
+
+private const val LOG_COLUMNS = "log.task_id, log.date, log.skipped, log.comment, log.done_at"
 
 /** A task's current occurrence. [log] is null until it is ticked. */
 data class Item(val task: Task, val block: Block?, val date: LocalDate, val log: Log?) {
@@ -20,7 +22,7 @@ data class Item(val task: Task, val block: Block?, val date: LocalDate, val log:
 }
 
 // shortcut: queries run on the main thread, move them off it if the list ever reaches many thousands of tasks
-class Db private constructor(context: Context) : SQLiteOpenHelper(context, "todo.db", null, 1) {
+class Db private constructor(context: Context) : SQLiteOpenHelper(context, "todo.db", null, 2) {
     companion object {
         private var instance: Db? = null
         fun get(context: Context) = instance ?: Db(context.applicationContext).also { instance = it }
@@ -36,11 +38,15 @@ class Db private constructor(context: Context) : SQLiteOpenHelper(context, "todo
         )
         db.execSQL(
             "CREATE TABLE log(task_id INTEGER NOT NULL REFERENCES task(id) ON DELETE CASCADE, date TEXT NOT NULL, " +
-                "skipped INTEGER NOT NULL DEFAULT 0, comment TEXT NOT NULL DEFAULT '', PRIMARY KEY(task_id, date))"
+                "skipped INTEGER NOT NULL DEFAULT 0, comment TEXT NOT NULL DEFAULT '', done_at TEXT NOT NULL, PRIMARY KEY(task_id, date))"
         )
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = error("No migration from $oldVersion")
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        // Version 1 did not store when a task was ticked; noon on its due day is the best guess.
+        db.execSQL("ALTER TABLE log ADD COLUMN done_at TEXT NOT NULL DEFAULT ''")
+        db.execSQL("UPDATE log SET done_at = date || 'T12:00'")
+    }
 
     private fun <T> query(sql: String, vararg args: String, read: (Cursor) -> T): List<T> =
         readableDatabase.rawQuery(sql, args).use { c -> buildList { while (c.moveToNext()) add(read(c)) } }
@@ -56,10 +62,18 @@ class Db private constructor(context: Context) : SQLiteOpenHelper(context, "todo
         )
     }
 
-    private fun readLog(c: Cursor) = Log(c.getLong(0), LocalDate.parse(c.getString(1)), c.getInt(2) == 1, c.getString(3))
+    private fun readLog(c: Cursor) =
+        Log(c.getLong(0), LocalDate.parse(c.getString(1)), c.getInt(2) == 1, c.getString(3), LocalDateTime.parse(c.getString(4)))
 
     fun history(taskId: Long) =
-        query("SELECT task_id, date, skipped, comment FROM log WHERE task_id = ? ORDER BY date DESC", "$taskId", read = ::readLog)
+        query("SELECT $LOG_COLUMNS FROM log WHERE task_id = ? ORDER BY date DESC", "$taskId", read = ::readLog)
+
+    /** Everything ticked at or after [time], newest first. */
+    fun tickedSince(time: LocalDateTime): List<Pair<Task, Log>> {
+        val tasks = tasks().associateBy { it.id }
+        return query("SELECT $LOG_COLUMNS FROM log WHERE done_at >= ? ORDER BY done_at DESC", "$time", read = ::readLog)
+            .map { tasks.getValue(it.taskId) to it }
+    }
 
     /** The current occurrence of every task that has one, ticked or not. */
     fun items(now: LocalDateTime): List<Item> {
@@ -68,7 +82,7 @@ class Db private constructor(context: Context) : SQLiteOpenHelper(context, "todo
             val block = blocks[task.blockId]
             val date = task.current(now, block?.time ?: task.time) ?: return@mapNotNull null
             val log = query(
-                "SELECT task_id, date, skipped, comment FROM log WHERE task_id = ? AND date = ?", "${task.id}", "$date", read = ::readLog,
+                "SELECT $LOG_COLUMNS FROM log WHERE task_id = ? AND date = ?", "${task.id}", "$date", read = ::readLog,
             ).firstOrNull()
             Item(task, block, date, log)
         }
@@ -104,8 +118,8 @@ class Db private constructor(context: Context) : SQLiteOpenHelper(context, "todo
 
     fun saveLogs(logs: List<Log>) = transaction {
         for (log in logs) execSQL(
-            "INSERT OR REPLACE INTO log(task_id, date, skipped, comment) VALUES(?, ?, ?, ?)",
-            arrayOf<Any>(log.taskId, "${log.date}", if (log.skipped) 1 else 0, log.comment),
+            "INSERT OR REPLACE INTO log(task_id, date, skipped, comment, done_at) VALUES(?, ?, ?, ?, ?)",
+            arrayOf<Any>(log.taskId, "${log.date}", if (log.skipped) 1 else 0, log.comment, "${log.doneAt}"),
         )
     }
 

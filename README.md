@@ -7,6 +7,7 @@ Android to-do list with blocks, repeating tasks and one sticky notification. Eve
 - A task shows up at 04:00 on its day, or at its notify time if that is earlier.
 - A repeating task expires when its next repeat shows up. A single task stays until it is ticked.
 - The notification counts unticked tasks whose notify time has passed. The time belongs to the block, or to the task if it has no block.
+- "Completed today" counts from 04:00, by when a task was ticked. Unticking it there puts it back.
 - Snooze hides the notification for 30 minutes.
 
 ## Build and install

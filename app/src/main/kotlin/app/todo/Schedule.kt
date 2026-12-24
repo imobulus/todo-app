@@ -23,6 +23,10 @@ data class Task(
 /** An occurrence shows up at this hour of its day, so an evening task can still be ticked after midnight. */
 val DAY_START: LocalTime = LocalTime.of(4, 0)
 
+/** When the day that [now] belongs to began. */
+fun dayStart(now: LocalDateTime): LocalDateTime =
+    now.toLocalDate().atTime(DAY_START).let { if (it <= now) it else it.minusDays(1) }
+
 fun appearsAt(date: LocalDate, time: LocalTime): LocalDateTime = date.atTime(minOf(time, DAY_START))
 
 /** The latest scheduled date on or before [day], or null if there is none. */
