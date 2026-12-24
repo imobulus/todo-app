@@ -488,12 +488,28 @@ private fun TickText(text: String, done: Boolean, bold: Boolean = false) {
     )
 }
 
-private fun TaskThread.summary(): String = when (repeat) {
-    Repeat.ONCE -> "Once, ${start.format(dateYearFormat)}"
-    Repeat.DAYS -> if (every == 1) "Every day" else "Every $every days"
-    Repeat.WEEKDAYS -> DayOfWeek.entries.filter { every shr it.ordinal and 1 == 1 }.joinToString { it.short() }
-    Repeat.MONTHS -> (if (every == 1) "Every month" else "Every $every months") + " on day ${start.dayOfMonth}"
-}
+/** One line of icons: when it notifies, how it repeats and, once [finished] for now, the outcome and the next date. */
+@Composable
+private fun ScheduleLine(thread: TaskThread, finished: Task?) =
+    FlowRow(Modifier.padding(top = 2.dp), Arrangement.spacedBy(14.dp), Arrangement.spacedBy(2.dp)) {
+        IconText(R.drawable.ic_bell, "Notify from", "${thread.time}")
+        val n = thread.every
+        when (thread.repeat) {
+            Repeat.ONCE -> IconText(R.drawable.ic_calendar, "Once on", thread.start.format(dateYearFormat))
+            Repeat.DAYS -> IconText(R.drawable.ic_repeat, "Every", if (n == 1) "day" else "$n days")
+            Repeat.WEEKDAYS -> IconText(
+                R.drawable.ic_repeat, "Every", DayOfWeek.entries.filter { n shr it.ordinal and 1 == 1 }.joinToString(" ") { it.short() },
+            )
+            Repeat.MONTHS -> {
+                IconText(R.drawable.ic_repeat, "Every", if (n == 1) "month" else "$n months")
+                IconText(R.drawable.ic_calendar, "On day", "${thread.start.dayOfMonth}")
+            }
+        }
+        if (finished != null) {
+            StateText(finished.state, "")
+            thread.nextAfter(finished.date)?.let { IconText(R.drawable.ic_next, "Next on", it.format(dateFormat)) }
+        }
+    }
 
 private fun DayOfWeek.short() = getDisplayName(TextStyle.SHORT, Locale.ENGLISH)
 
@@ -512,15 +528,7 @@ fun AllScreen(cross: () -> Float, go: (Screen) -> Unit) {
 
     @Composable
     fun ThreadRow(thread: TaskThread) = ListItem(
-        supportingContent = {
-            Column {
-                Text(thread.summary() + " at ${thread.time}")
-                newest[thread.id]?.takeIf { it.state != State.ACTIVE }?.let {
-                    val next = thread.nextAfter(it.date)?.let { date -> "Next on ${date.format(dateFormat)}" }.orEmpty()
-                    StateText(it.state, next, Modifier.padding(top = 2.dp))
-                }
-            }
-        },
+        supportingContent = { ScheduleLine(thread, newest[thread.id]?.takeIf { it.state != State.ACTIVE }) },
         colors = ListItemDefaults.colors(containerColor = Color.Transparent), // lets the drop highlight show
         modifier = Modifier.dragRow(drag, Dragged(thread.id, isBlock = false), thread.name).clickable { go(Screen.Edit(thread, null, Screen.All)) },
     ) { Text(thread.name) }
