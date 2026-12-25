@@ -19,7 +19,7 @@ class DbTest {
     private fun d(s: String) = LocalDate.parse(s)
     private fun at(s: String) = LocalDateTime.parse(s)
     private val nine = listOf(LocalTime.of(9, 0))
-    private fun add(repeat: Repeat, start: String = "2026-01-05", every: Int = 1, times: List<LocalTime> = nine): TaskThread {
+    private fun add(repeat: Repeat, start: String = "2026-01-05", every: Long = 1, times: List<LocalTime> = nine): TaskThread {
         db.save(TaskThread(name = "t", schedule = Schedule(times, d(start), repeat, every)), at("2026-01-05T08:00"))
         return db.threads().last()
     }
@@ -190,6 +190,15 @@ class DbTest {
         assertEquals(listOf("5 08:00 DONE", "5 15:00 ACTIVE", "5 21:00 ACTIVE"), slots(t.id))
         set(8, 15)
         assertEquals(listOf("5 08:00 DONE", "5 15:00 ACTIVE"), slots(t.id))
+    }
+
+    @Test fun daysFromTheEndOfTheMonthAreStored() {
+        val t = add(Repeat.MONTHDAYS, every = 1L shl LAST_DAY_BIT + 6)
+        assertEquals(t.schedule, db.threads().single().schedule)
+        db.generate(at("2026-01-24T12:00"))
+        assertEquals(emptyList<String>(), slots(t.id))
+        db.generate(at("2026-01-25T12:00"))
+        assertEquals(listOf("25 09:00 ACTIVE"), slots(t.id))
     }
 
     @Test fun oneTimeThreadWithTwoTimesGoesWhenBothAreFinished() {

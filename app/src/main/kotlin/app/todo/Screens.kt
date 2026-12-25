@@ -617,12 +617,16 @@ private fun ScheduleLine(schedule: Schedule, block: Schedule? = null, finished: 
         val n = schedule.every
         if (showDays) when (schedule.repeat) {
             Repeat.ONCE -> IconText(R.drawable.ic_calendar, "Once on", schedule.start.format(dateYearFormat))
-            Repeat.DAYS -> IconText(R.drawable.ic_repeat, "Every", if (n == 1) "day" else "$n days")
+            Repeat.DAYS -> IconText(R.drawable.ic_repeat, "Every", if (n == 1L) "day" else "$n days")
             Repeat.WEEKDAYS -> IconText(
-                R.drawable.ic_repeat, "Every", DayOfWeek.entries.filter { n shr it.ordinal and 1 == 1 }.joinToString(" ") { it.short() },
+                R.drawable.ic_repeat, "Every", DayOfWeek.entries.filter { n.hasBit(it.ordinal) }.joinToString(" ") { it.short() },
             )
+            Repeat.MONTHDAYS -> {
+                IconText(R.drawable.ic_repeat, "Every", "month")
+                IconText(R.drawable.ic_calendar, "On days", (MONTH_DAYS + MONTH_END).filter(n::hasBit).joinToString("  ", transform = ::monthDay))
+            }
             Repeat.MONTHS -> {
-                IconText(R.drawable.ic_repeat, "Every", if (n == 1) "month" else "$n months")
+                IconText(R.drawable.ic_repeat, "Every", if (n == 1L) "month" else "$n months")
                 IconText(R.drawable.ic_calendar, "On day", "${schedule.start.dayOfMonth}")
             }
         }
@@ -631,6 +635,16 @@ private fun ScheduleLine(schedule: Schedule, block: Schedule? = null, finished: 
             schedule.nextAfter(finished.date)?.let { IconText(R.drawable.ic_next, "Next on", it.format(dateFormat)) }
         }
     }
+}
+
+/** The bits of a MONTHDAYS schedule, in the order of the calendar. */
+private val MONTH_DAYS = 0..30
+private val MONTH_END = (LAST_DAY_BIT + 6 downTo LAST_DAY_BIT).toList()
+
+private fun monthDay(bit: Int) = when {
+    bit < LAST_DAY_BIT -> "${bit + 1}"
+    bit == LAST_DAY_BIT -> "last"
+    else -> "−${bit - LAST_DAY_BIT + 1}"
 }
 
 private fun DayOfWeek.short() = getDisplayName(TextStyle.SHORT, Locale.ENGLISH)
@@ -906,22 +920,35 @@ private fun EditWindow(
 /** A schedule while it is being edited. Always complete, as leaving the window saves it. */
 private class ScheduleDraft(initial: Schedule) {
     var schedule by mutableStateOf(initial)
-    var number by mutableStateOf(if (initial.repeat == Repeat.WEEKDAYS) "1" else "${initial.every}")
-    var days by mutableIntStateOf(if (initial.repeat == Repeat.WEEKDAYS) initial.every else 1 shl initial.start.dayOfWeek.ordinal)
+    var number by mutableStateOf(if (initial.picksDays) "1" else "${initial.every}")
+    var weekdays by mutableLongStateOf(if (initial.repeat == Repeat.WEEKDAYS) initial.every else 1L shl initial.start.dayOfWeek.ordinal)
+    var monthDays by mutableLongStateOf(if (initial.repeat == Repeat.MONTHDAYS) initial.every else 1L shl initial.start.dayOfMonth - 1)
 
     val result: Schedule
         get() = schedule.copy(
             every = when (schedule.repeat) {
                 Repeat.ONCE -> 1
-                Repeat.WEEKDAYS -> days
-                else -> number.toIntOrNull()?.coerceAtLeast(1) ?: 1
+                Repeat.WEEKDAYS -> weekdays
+                Repeat.MONTHDAYS -> monthDays
+                else -> number.toLongOrNull()?.coerceAtLeast(1) ?: 1
             },
         )
+}
 
-    /** The last day stays on. */
-    fun toggle(day: DayOfWeek) {
-        val toggled = days xor (1 shl day.ordinal)
-        if (toggled != 0) days = toggled
+/** The last one stays on. */
+private fun Long.toggled(bit: Int) = (this xor (1L shl bit)).takeIf { it != 0L } ?: this
+
+/** Days 1 to 31 in weeks, then the last seven days counted from the end. */
+@Composable
+private fun MonthDaysField(days: Long, onChange: (Long) -> Unit) = Column {
+    for (week in MONTH_DAYS.chunked(7) + listOf(MONTH_END)) {
+        if (week == MONTH_END) Spacer(Modifier.height(8.dp))
+        Row {
+            for (bit in week) IconToggleButton(
+                days.hasBit(bit), { onChange(days.toggled(bit)) },
+                colors = IconButtonDefaults.iconToggleButtonColors(checkedContainerColor = MaterialTheme.colorScheme.secondaryContainer),
+            ) { Text(monthDay(bit), style = MaterialTheme.typography.bodyMedium) }
+        }
     }
 }
 
@@ -929,7 +956,8 @@ private class ScheduleDraft(initial: Schedule) {
 private fun ScheduleFields(draft: ScheduleDraft) {
     val schedule = draft.schedule
     val names = mapOf(
-        Repeat.ONCE to "Once", Repeat.DAYS to "Every N days", Repeat.WEEKDAYS to "Days of week", Repeat.MONTHS to "Every N months",
+        Repeat.ONCE to "Once", Repeat.DAYS to "Every N days", Repeat.WEEKDAYS to "Days of week",
+        Repeat.MONTHDAYS to "Days of month", Repeat.MONTHS to "Every N months",
     )
     var choosing by remember { mutableStateOf(false) }
     val setStart = { date: LocalDate -> draft.schedule = schedule.copy(start = date) }
@@ -971,12 +999,13 @@ private fun ScheduleFields(draft: ScheduleDraft) {
     }
     if (schedule.repeat == Repeat.WEEKDAYS) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         DayOfWeek.entries.forEach { d ->
-            FilterChip(draft.days shr d.ordinal and 1 == 1, { draft.toggle(d) }, { Text(d.short()) })
+            FilterChip(draft.weekdays.hasBit(d.ordinal), { draft.weekdays = draft.weekdays.toggled(d.ordinal) }, { Text(d.short()) })
         }
     }
-    // Once begun, a daily or weekly schedule no longer depends on its start. A single date is next to "Once".
-    val everyDay = schedule.repeat == Repeat.DAYS && draft.result.every == 1
-    if (schedule.repeat != Repeat.ONCE && (schedule.start > LocalDate.now() || !everyDay && schedule.repeat != Repeat.WEEKDAYS)) {
+    if (schedule.repeat == Repeat.MONTHDAYS) MonthDaysField(draft.monthDays) { draft.monthDays = it }
+    // Once begun, a schedule without an interval no longer depends on its start. A single date is next to "Once".
+    val everyDay = schedule.repeat == Repeat.DAYS && draft.result.every == 1L
+    if (schedule.repeat != Repeat.ONCE && (schedule.start > LocalDate.now() || !everyDay && !schedule.picksDays)) {
         DatePick(schedule.start, setStart) { text, open -> IconRow(R.drawable.ic_calendar, "Starting") { ValueText(text, open) } }
     }
 }

@@ -128,7 +128,7 @@ class Db(context: Context, name: String?) : SQLiteOpenHelper(context, name, null
     }
 
     private fun readSchedule(c: Cursor, i: Int) =
-        Schedule(c.getString(i).split(",").map(LocalTime::parse), LocalDate.parse(c.getString(i + 1)), Repeat.valueOf(c.getString(i + 2)), c.getInt(i + 3))
+        Schedule(c.getString(i).split(",").map(LocalTime::parse), LocalDate.parse(c.getString(i + 1)), Repeat.valueOf(c.getString(i + 2)), c.getLong(i + 3))
 
     fun threads() = query("SELECT id, name, block_id, time, start, repeat, every FROM thread ORDER BY id") {
         TaskThread(it.getLong(0), it.getString(1), if (it.isNull(2)) null else it.getLong(2), readSchedule(it, 3))

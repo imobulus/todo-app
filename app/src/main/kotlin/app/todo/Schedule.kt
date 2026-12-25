@@ -5,15 +5,21 @@ import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.temporal.ChronoUnit
 
-enum class Repeat { ONCE, DAYS, WEEKDAYS, MONTHS }
+enum class Repeat { ONCE, DAYS, WEEKDAYS, MONTHDAYS, MONTHS }
 
-/** [every] is the interval for DAYS and MONTHS; for WEEKDAYS it is a bit mask with Monday as bit 0. */
+/** From this bit on, a MONTHDAYS mask counts from the end of the month; this one is its last day. */
+const val LAST_DAY_BIT = 31
+
+/**
+ * [every] is the interval for DAYS and MONTHS and a bit mask for the others:
+ * WEEKDAYS has Monday as bit 0, MONTHDAYS has the 1st as bit 0 and the end of the month from [LAST_DAY_BIT] on.
+ */
 data class Schedule(
     /** Each day gets one task per time, which counts in the notification from then on. Sorted, never empty. */
     val times: List<LocalTime>,
     val start: LocalDate,
     val repeat: Repeat = Repeat.ONCE,
-    val every: Int = 1,
+    val every: Long = 1,
 )
 
 /** Groups threads. Its schedule is the one that new threads in it start with. */
@@ -28,9 +34,9 @@ fun onceAt(now: LocalDateTime) = Schedule(listOf(now.toLocalTime().withSecond(0)
 /** What a new thread takes over from its block. A one-time date that has passed becomes [today]. */
 fun Schedule.forNewThread(today: LocalDate) = if (repeat == Repeat.ONCE) copy(start = maxOf(start, today)) else this
 
-/** Whether both fall on the same days. When daily and weekly schedules started does not matter once they have. */
+/** Whether both fall on the same days. When a schedule without an interval started does not matter once it has. */
 fun Schedule.sameDays(other: Schedule, today: LocalDate): Boolean {
-    val anyStart = repeat == Repeat.WEEKDAYS || repeat == Repeat.DAYS && every == 1
+    val anyStart = picksDays || repeat == Repeat.DAYS && every == 1L
     return repeat == other.repeat && every == other.every &&
         (start == other.start || anyStart && start <= today && other.start <= today)
 }
@@ -56,7 +62,7 @@ fun Schedule.lastOn(day: LocalDate): LocalDate? {
     return when (repeat) {
         Repeat.ONCE -> start
         Repeat.DAYS -> day.minusDays(ChronoUnit.DAYS.between(start, day) % every)
-        Repeat.WEEKDAYS -> (0L..6L).map(day::minusDays).firstOrNull { it >= start && onWeekday(it) }
+        Repeat.WEEKDAYS, Repeat.MONTHDAYS -> (0L..LONGEST_GAP).map(day::minusDays).firstOrNull { it >= start && isPicked(it) }
         Repeat.MONTHS -> {
             // Counted from the start so that the 31st comes back after a shorter month.
             val n = ChronoUnit.MONTHS.between(start.withDayOfMonth(1), day) / every * every
@@ -67,11 +73,11 @@ fun Schedule.lastOn(day: LocalDate): LocalDate? {
 
 /** The first scheduled date after [day], or null if there is none. */
 fun Schedule.nextAfter(day: LocalDate): LocalDate? {
-    if (day < start && (repeat != Repeat.WEEKDAYS || onWeekday(start))) return start
+    if (day < start && (!picksDays || isPicked(start))) return start
     return when (repeat) {
         Repeat.ONCE -> null
-        Repeat.DAYS -> lastOn(day)!!.plusDays(every.toLong())
-        Repeat.WEEKDAYS -> maxOf(day.plusDays(1), start).let { from -> (0L..6L).map(from::plusDays).first(::onWeekday) }
+        Repeat.DAYS -> lastOn(day)!!.plusDays(every)
+        Repeat.WEEKDAYS, Repeat.MONTHDAYS -> maxOf(day.plusDays(1), start).let { from -> (0L..LONGEST_GAP).map(from::plusDays).first(::isPicked) }
         Repeat.MONTHS -> {
             val done = ChronoUnit.MONTHS.between(start.withDayOfMonth(1), lastOn(day)!!.withDayOfMonth(1))
             start.plusMonths(done + every)
@@ -79,7 +85,18 @@ fun Schedule.nextAfter(day: LocalDate): LocalDate? {
     }
 }
 
-private fun Schedule.onWeekday(date: LocalDate) = every shr (date.dayOfWeek.value - 1) and 1 == 1
+/** Whether [Schedule.every] is a set of days. */
+val Schedule.picksDays get() = repeat == Repeat.WEEKDAYS || repeat == Repeat.MONTHDAYS
+
+/** In days, between two picked days: from one 31st to the next. */
+private const val LONGEST_GAP = 62L
+
+private fun Schedule.isPicked(date: LocalDate): Boolean {
+    if (repeat == Repeat.WEEKDAYS) return every.hasBit(date.dayOfWeek.ordinal)
+    return every.hasBit(date.dayOfMonth - 1) || every.hasBit(LAST_DAY_BIT + date.lengthOfMonth() - date.dayOfMonth)
+}
+
+fun Long.hasBit(bit: Int) = this shr bit and 1L == 1L
 
 /** The occurrence that is current at [now]: the newest one that has appeared. It expires when the next one appears. */
 fun Schedule.current(now: LocalDateTime): LocalDate? {

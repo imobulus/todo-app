@@ -11,7 +11,7 @@ class ScheduleTest {
     private val evening = LocalTime.of(21, 0)
     private fun d(s: String) = LocalDate.parse(s)
     private fun at(s: String) = LocalDateTime.parse(s)
-    private fun task(start: String, repeat: Repeat, every: Int = 1) =
+    private fun task(start: String, repeat: Repeat, every: Long = 1) =
         Schedule(times = listOf(evening), start = d(start), repeat = repeat, every = every)
 
     @Test fun singleTaskNeverExpires() {
@@ -63,6 +63,20 @@ class ScheduleTest {
         assertEquals(d("2026-01-09"), t.lastOn(d("2026-01-11")))
     }
 
+    @Test fun daysOfMonthFromBothEnds() {
+        val t = task("2026-01-10", Repeat.MONTHDAYS, 1L or (1L shl LAST_DAY_BIT) or (1L shl LAST_DAY_BIT + 2)) // 1st, last and third last
+        val days = generateSequence(t.nextAfter(d("2026-01-01"))) { t.nextAfter(it) }.take(7).map { "$it".drop(5) }.toList()
+        assertEquals(listOf("01-29", "01-31", "02-01", "02-26", "02-28", "03-01", "03-29"), days)
+        assertNull(t.lastOn(d("2026-01-28")))
+    }
+
+    @Test fun dayThatAMonthLacksIsSkipped() {
+        val t = task("2026-01-01", Repeat.MONTHDAYS, 1L shl 30)
+        assertEquals(d("2026-03-31"), t.nextAfter(d("2026-01-31")))
+        assertEquals(d("2026-01-31"), t.lastOn(d("2026-03-30")))
+        assertEquals(true, t.sameDays(t.copy(start = d("2026-01-05")), d("2026-01-20")))
+    }
+
     @Test fun monthEndIsClampedAndRecovers() {
         val t = task("2026-01-31", Repeat.MONTHS)
         assertEquals(d("2026-01-31"), t.lastOn(d("2026-02-27")))
@@ -76,6 +90,7 @@ class ScheduleTest {
         val rules = listOf(
             task("2026-01-31", Repeat.MONTHS), task("2026-01-30", Repeat.MONTHS, 5),
             task("2026-01-06", Repeat.WEEKDAYS, 0b0100100), task("2026-01-06", Repeat.DAYS, 4),
+            task("2026-01-06", Repeat.MONTHDAYS, 1L shl 30), task("2026-01-06", Repeat.MONTHDAYS, 1L shl 14 or (1L shl LAST_DAY_BIT + 6)),
         )
         for (t in rules) {
             var last: LocalDate? = null
