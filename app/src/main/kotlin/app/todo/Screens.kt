@@ -373,12 +373,12 @@ private fun DialogButtons(onBack: () -> Unit, onSave: () -> Unit, onDelete: (() 
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
         IconButton(onBack) { Icon(painterResource(R.drawable.ic_back), "Back") }
         if (onDelete != null) TrashButton("Delete", onDelete)
-        SaveButton(enabled = true, onSave)
+        SaveButton(onSave)
     }
 
 @Composable
-private fun SaveButton(enabled: Boolean, onClick: () -> Unit) = IconButton(
-    onClick, enabled = enabled, colors = IconButtonDefaults.iconButtonColors(contentColor = MaterialTheme.colorScheme.primary),
+private fun SaveButton(onClick: () -> Unit) = IconButton(
+    onClick, colors = IconButtonDefaults.iconButtonColors(contentColor = MaterialTheme.colorScheme.primary),
 ) { Icon(painterResource(R.drawable.ic_check), "Save") }
 
 @Composable
@@ -426,7 +426,7 @@ private fun NameField(label: String, bold: Boolean, onCancel: () -> Unit, modifi
             keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences, imeAction = ImeAction.Done),
             onKeyboardAction = { save() },
         )
-        SaveButton(enabled = true, save)
+        SaveButton(save)
     }
 }
 
@@ -494,7 +494,7 @@ private fun TaskFields(
     IconText(R.drawable.ic_history, "State changed", task.changedAt.format(momentFormat))
 }
 
-/** The task-only window. */
+/** The task-only window. Leaving it saves. */
 @Composable
 private fun TaskDialog(task: Task, onClose: () -> Unit) {
     val context = LocalContext.current
@@ -502,8 +502,16 @@ private fun TaskDialog(task: Task, onClose: () -> Unit) {
     val hasThread = remember(version) { db.items(LocalDateTime.now()).any { it.task.id == task.id && it.thread != null } }
     var state by remember { mutableStateOf(task.state) }
     var comment by remember { mutableStateOf(task.comment) }
+    val save = saveOnLeave {
+        task.saveChanges(db, state, comment)
+        refresh(context)
+    }
+    val back = {
+        save()
+        onClose()
+    }
     AlertDialog(
-        onDismissRequest = onClose,
+        onDismissRequest = back,
         title = { Text("${task.name}, ${task.date.format(dateFormat)} ${task.time}") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -511,11 +519,7 @@ private fun TaskDialog(task: Task, onClose: () -> Unit) {
             }
         },
         confirmButton = {
-            DialogButtons(onClose, {
-                task.saveChanges(db, state, comment)
-                refresh(context)
-                onClose()
-            })
+            Row(Modifier.fillMaxWidth()) { IconButton(back) { Icon(painterResource(R.drawable.ic_back), "Back") } }
         },
     )
 }
@@ -740,26 +744,47 @@ private fun DateRow(label: String, date: LocalDate, onPick: (LocalDate) -> Unit)
     }
 }
 
-/** A window with a name to edit, back, trash and checkmark at the top, and [content] below. */
+/**
+ * For windows without a save button. Runs [save] once: when the returned function is called, or when the window
+ * disappears in another way, such as a tap on the notification.
+ * shortcut: edits are lost if Android kills the app while the window is open; save in onStop if that ever matters.
+ */
+@Composable
+private fun saveOnLeave(save: () -> Unit): () -> Unit {
+    val current by rememberUpdatedState(save)
+    val once = remember {
+        var saved = false
+        {
+            if (!saved) {
+                saved = true
+                current()
+            }
+        }
+    }
+    DisposableEffect(Unit) { onDispose(once) }
+    return once
+}
+
+/** A window with a name to edit, back and trash at the top, and [content] below. Leaving it saves. */
 @Composable
 private fun EditWindow(
-    name: String, onName: (String) -> Unit, canSave: Boolean, onSave: () -> Unit,
+    name: String, onName: (String) -> Unit, onSave: () -> Unit,
     deleteTitle: String, deleteText: String, onDelete: (() -> Unit)?, close: () -> Unit, content: @Composable ColumnScope.() -> Unit,
 ) {
-    BackHandler(onBack = close)
     var deleting by remember { mutableStateOf(false) }
+    var deleted by remember { mutableStateOf(false) }
+    val save = saveOnLeave { if (!deleted) onSave() }
+    val back = {
+        save()
+        close()
+    }
+    BackHandler(onBack = back)
     Scaffold(
         topBar = {
             TopAppBar(
                 {},
-                navigationIcon = { IconButton(close) { Icon(painterResource(R.drawable.ic_back), "Back") } },
-                actions = {
-                    if (onDelete != null) TrashButton("Delete") { deleting = true }
-                    SaveButton(name.isNotBlank() && canSave) {
-                        onSave()
-                        close()
-                    }
-                },
+                navigationIcon = { IconButton(back) { Icon(painterResource(R.drawable.ic_back), "Back") } },
+                actions = { if (onDelete != null) TrashButton("Delete") { deleting = true } },
             )
         },
     ) { padding ->
@@ -779,6 +804,7 @@ private fun EditWindow(
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 IconButton({ deleting = false }) { Icon(painterResource(R.drawable.ic_back), "Back") }
                 TrashButton("Delete") {
+                    deleted = true
                     onDelete()
                     close()
                 }
@@ -787,22 +813,26 @@ private fun EditWindow(
     )
 }
 
-/** A schedule while it is being edited; it may be incomplete. */
+/** A schedule while it is being edited. Always complete, as leaving the window saves it. */
 private class ScheduleDraft(initial: Schedule) {
     var schedule by mutableStateOf(initial)
     var number by mutableStateOf(if (initial.repeat == Repeat.WEEKDAYS) "1" else "${initial.every}")
-    var days by mutableIntStateOf(if (initial.repeat == Repeat.WEEKDAYS) initial.every else 0)
+    var days by mutableIntStateOf(if (initial.repeat == Repeat.WEEKDAYS) initial.every else 1 shl initial.start.dayOfWeek.ordinal)
 
-    /** Null while the interval or the weekdays are missing. */
-    val result: Schedule?
-        get() {
-            val every = when (schedule.repeat) {
+    val result: Schedule
+        get() = schedule.copy(
+            every = when (schedule.repeat) {
                 Repeat.ONCE -> 1
                 Repeat.WEEKDAYS -> days
-                else -> number.toIntOrNull() ?: 0
-            }
-            return if (every > 0) schedule.copy(every = every) else null
-        }
+                else -> number.toIntOrNull()?.coerceAtLeast(1) ?: 1
+            },
+        )
+
+    /** The last day stays on. */
+    fun toggle(day: DayOfWeek) {
+        val toggled = days xor (1 shl day.ordinal)
+        if (toggled != 0) days = toggled
+    }
 }
 
 @Composable
@@ -841,7 +871,7 @@ private fun ScheduleFields(draft: ScheduleDraft) {
     }
     if (schedule.repeat == Repeat.WEEKDAYS) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         DayOfWeek.entries.forEach { d ->
-            FilterChip(draft.days shr d.ordinal and 1 == 1, { draft.days = draft.days xor (1 shl d.ordinal) }, { Text(d.short()) })
+            FilterChip(draft.days shr d.ordinal and 1 == 1, { draft.toggle(d) }, { Text(d.short()) })
         }
     }
 }
@@ -853,10 +883,13 @@ fun EditBlockScreen(original: Block, close: () -> Unit) {
     var name by remember { mutableStateOf(original.name) }
     val draft = remember { ScheduleDraft(original.schedule) }
     EditWindow(
-        name, { name = it }, draft.result != null,
+        name, { name = it },
         onSave = {
-            db.save(original.copy(name = name.trim(), schedule = draft.result!!), LocalDateTime.now())
-            refresh(context)
+            val edited = original.copy(name = name.trim().ifEmpty { original.name }, schedule = draft.result)
+            if (edited != original) {
+                db.save(edited, LocalDateTime.now())
+                refresh(context)
+            }
         },
         "Delete this block?", "Its tasks are kept.",
         onDelete = {
@@ -880,10 +913,12 @@ fun EditThreadScreen(original: TaskThread, task: Task?, close: () -> Unit) {
     var viewing by remember { mutableStateOf<Task?>(null) }
 
     EditWindow(
-        name, { name = it }, draft.result != null,
+        name, { name = it },
         onSave = {
             task?.saveChanges(db, state, comment)
-            db.save(original.copy(name = name.trim(), schedule = draft.result!!), LocalDateTime.now())
+            val edited = original.copy(name = name.trim().ifEmpty { original.name }, schedule = draft.result)
+            // A new thread without a name is discarded.
+            if (edited != original && edited.name.isNotEmpty()) db.save(edited, LocalDateTime.now())
             refresh(context)
         },
         "Delete this schedule?", "Its active task is removed too. Its finished and missed tasks are kept.",
