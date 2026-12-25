@@ -54,6 +54,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.edit
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
@@ -220,7 +221,7 @@ fun CurrentScreen(cross: () -> Float, openedAt: LocalDateTime, notificationsOn: 
         RowEnd(options.find { it == setOf(item.task.id) }, actions.row == row) {
             if (item.thread != null) GreyButton(R.drawable.ic_trash, "Delete") {
                 db.deleteThread(item.thread.id, LocalDateTime.now())
-                refresh(context)
+                afterDelete(context)
             }
             GreyButton(R.drawable.ic_change, "Edit") { open(item) }
         }
@@ -340,13 +341,22 @@ private fun GreyButton(icon: Int, label: String, onClick: () -> Unit) =
         Icon(painterResource(icon), label)
     }
 
+/** Refreshes, and the first time ever says how to undo. */
+private fun afterDelete(context: Context) {
+    refresh(context)
+    val prefs = context.getSharedPreferences("hints", Context.MODE_PRIVATE)
+    if (prefs.getBoolean("deleted", false)) return
+    prefs.edit { putBoolean("deleted", true) }
+    Toast.makeText(context, "Removals can be reverted in history", Toast.LENGTH_LONG).show()
+}
+
 /** Deletes without asking, as the history can restore it. Leftmost, away from where the tap was that made it appear. */
 @Composable
 private fun DeleteBlockButton(block: Block) {
     val context = LocalContext.current
     GreyButton(R.drawable.ic_trash, "Delete block") {
         Db.get(context).deleteBlock(block.id, LocalDateTime.now())
-        refresh(context)
+        afterDelete(context)
     }
 }
 
@@ -1124,7 +1134,7 @@ fun EditBlockScreen(original: Block, close: () -> Unit) {
         },
         onDelete = {
             db.deleteBlock(original.id, LocalDateTime.now())
-            refresh(context)
+            afterDelete(context)
         },
         close,
     ) { ScheduleFields(draft) }
@@ -1153,7 +1163,7 @@ fun EditThreadScreen(original: TaskThread, task: Task?, close: () -> Unit) {
         },
         onDelete = {
             db.deleteThread(original.id, LocalDateTime.now())
-            refresh(context)
+            afterDelete(context)
         }.takeIf { original.id != 0L },
         close,
     ) {
