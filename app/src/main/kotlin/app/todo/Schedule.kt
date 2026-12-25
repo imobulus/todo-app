@@ -34,8 +34,8 @@ fun onDates(dates: Map<LocalDate, List<LocalTime>>): Schedule {
 /** Groups threads. Its schedule is the one that new threads in it start with. */
 data class Block(val id: Long = 0, val name: String, val schedule: Schedule)
 
-/** Generates [Task]s on its schedule. A one-time task has a thread too, with [Repeat.ONCE]. */
-data class TaskThread(val id: Long = 0, val name: String, val blockId: Long? = null, val schedule: Schedule)
+/** Generates [Task]s on its schedule, which start with its [comment]. A one-time task has a thread too, with [Repeat.ONCE]. */
+data class TaskThread(val id: Long = 0, val name: String, val blockId: Long? = null, val schedule: Schedule, val comment: String = "")
 
 /** Once, right away. */
 fun onceAt(now: LocalDateTime) = Schedule(listOf(now.toLocalTime().withSecond(0).withNano(0)), now.toLocalDate())

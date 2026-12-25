@@ -15,6 +15,8 @@
     <string name="comment">Komentarz</string>
     <string name="add_comment">Dodaj komentarz</string>
     <string name="edit_comment">Edytuj komentarz</string>
+    <string name="thread_comment">Komentarz do każdego zadania</string>
+    <string name="comment_synced">Jak w każdym zadaniu</string>
     <string name="name">Nazwa</string>
     <string name="task_name">Nazwa zadania</string>
     <string name="block_name">Nazwa bloku</string>

@@ -15,6 +15,8 @@
     <string name="comment">コメント</string>
     <string name="add_comment">コメントを追加</string>
     <string name="edit_comment">コメントを編集</string>
+    <string name="thread_comment">すべてのタスクへのコメント</string>
+    <string name="comment_synced">すべてのタスクと同じ</string>
     <string name="name">名前</string>
     <string name="task_name">タスク名</string>
     <string name="block_name">ブロック名</string>

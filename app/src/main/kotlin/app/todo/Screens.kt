@@ -329,7 +329,7 @@ fun CurrentScreen(cross: () -> Float, openedAt: LocalDateTime, notificationsOn: 
         val commented = items.filter { it.task.id in keys }
         TextDialog(
             commented.singleOrNull()?.task?.name ?: commented.firstOrNull()?.block?.name.orEmpty(),
-            commented.firstOrNull()?.task?.comment.orEmpty(), stringResource(R.string.comment), { commenting = null },
+            commented.map { it.task.comment }.distinct().singleOrNull().orEmpty(), stringResource(R.string.comment), { commenting = null },
         ) {
             db.setComment(keys, it)
             taps++
@@ -466,9 +466,9 @@ private fun TrashButton(label: String, onClick: () -> Unit) = IconButton(onClick
 
 /** A text field whose [hint] is much fainter than real text and goes away once there is some. */
 @Composable
-private fun HintField(text: String, onText: (String) -> Unit, hint: String) = OutlinedTextField(
+private fun HintField(text: String, onText: (String) -> Unit, hint: String, trailingIcon: (@Composable () -> Unit)? = null) = OutlinedTextField(
     text, onText, Modifier.fillMaxWidth().semantics { contentDescription = hint },
-    placeholder = { Text(hint, color = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)) },
+    placeholder = { Text(hint, color = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)) }, trailingIcon = trailingIcon,
     keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences),
 )
 
@@ -591,7 +591,10 @@ private fun TaskFields(
         }
         Text(state.label(), Modifier.padding(start = 8.dp), style = MaterialTheme.typography.bodyMedium)
     }
-    HintField(comment, onComment, stringResource(R.string.comment))
+    val synced = task.commentSynced && comment.isNotEmpty() && comment == task.comment
+    HintField(comment, onComment, stringResource(R.string.comment), if (synced) ({
+        Icon(painterResource(R.drawable.ic_repeat), stringResource(R.string.comment_synced), Modifier.size(20.dp), tint = MaterialTheme.colorScheme.outline)
+    }) else null)
     IconText(R.drawable.ic_add, stringResource(R.string.created), task.createdAt.format(momentFormat))
     IconText(R.drawable.ic_history, stringResource(R.string.state_changed), task.changedAt.format(momentFormat))
 }
@@ -1262,13 +1265,14 @@ fun EditThreadScreen(original: TaskThread, task: Task?, close: () -> Unit) {
     val draft = remember { ScheduleDraft(original.schedule) }
     var state by remember { mutableStateOf(task?.state ?: State.ACTIVE) }
     var comment by remember { mutableStateOf(task?.comment.orEmpty()) }
+    var threadComment by remember { mutableStateOf(original.comment) }
     var viewing by remember { mutableStateOf<Task?>(null) }
 
     EditWindow(
         name, { name = it },
         onSave = {
             task?.saveChanges(db, state, comment)
-            val edited = original.copy(name = name.trim().ifEmpty { original.name }, schedule = draft.result)
+            val edited = original.copy(name = name.trim().ifEmpty { original.name }, schedule = draft.result, comment = threadComment.trim())
             // A new thread without a name is discarded.
             if (edited != original && edited.name.isNotEmpty()) db.save(edited, LocalDateTime.now())
             refresh(context)
@@ -1284,6 +1288,9 @@ fun EditThreadScreen(original: TaskThread, task: Task?, close: () -> Unit) {
             TaskFields(task, hasThread = true, state, { state = it }, comment, { comment = it })
             HorizontalDivider()
         }
+        // The only task of a one-time thread has its own comment above.
+        val once = draft.schedule.repeat == Repeat.ONCE
+        if (task == null || !once) HintField(threadComment, { threadComment = it }, stringResource(if (once) R.string.comment else R.string.thread_comment))
         ScheduleFields(draft)
         if (history.isNotEmpty()) {
             HistoryLine(HISTORY, stringResource(R.string.history), Modifier.offset(x = (-8).dp)) // the triangle has 8 dp around it

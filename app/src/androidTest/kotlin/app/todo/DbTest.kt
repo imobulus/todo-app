@@ -246,11 +246,48 @@ class DbTest {
         db.generate(at("2026-01-05T08:00"))
         db.setState(listOf(db.tasksOf(ticked.id).first().id), State.DONE, at("2026-01-05T08:30"))
         for (table in listOf("block", "thread")) db.writableDatabase.execSQL("ALTER TABLE $table DROP COLUMN deleted_at")
-        db.onUpgrade(db.writableDatabase, 6, 8)
+        dropThreadComment()
+        db.onUpgrade(db.writableDatabase, 6, 9)
         assertEquals(listOf("21:00", "09:00", "09:00 21:00"), db.threads().map { it.schedule.times.joinToString(" ") })
         assertEquals(listOf("5 09:00 MISSED", "5 21:00 ACTIVE"), slots(open.id))
         assertEquals(listOf("5 09:00 ACTIVE", "5 21:00 DONE"), slots(ticked.id))
         assertEquals(listOf("5 09:00 ACTIVE", "5 21:00 ACTIVE"), slots(daily.id))
+    }
+
+    private fun dropThreadComment() {
+        db.writableDatabase.execSQL("ALTER TABLE thread DROP COLUMN comment")
+        db.writableDatabase.execSQL("ALTER TABLE task DROP COLUMN comment_synced")
+    }
+
+    @Test fun upgradesToThreadComments() {
+        val t = add(Repeat.DAYS, times = twice)
+        db.generate(at("2026-01-05T08:00"))
+        db.setComment(listOf(db.tasksOf(t.id).first().id), "own")
+        db.deleteThread(add(Repeat.DAYS).id, at("2026-01-05T08:00"))
+        dropThreadComment()
+        db.onUpgrade(db.writableDatabase, 8, 9)
+        assertEquals(1, db.deletions().size)
+        db.save(db.threads().single().copy(comment = "new"), at("2026-01-05T08:00"))
+        assertEquals(listOf("own", "new"), db.tasksOf(t.id).map { it.comment })
+    }
+
+    @Test fun tasksFollowTheCommentOfTheirThread() {
+        fun comments(id: Long) = db.tasksOf(id).joinToString(" ") { it.comment + if (it.commentSynced) "" else "!" }
+        val t = add(Repeat.DAYS, times = twice)
+        val now = at("2026-01-06T10:00")
+        db.save(t.copy(comment = "a"), at("2026-01-05T08:00"))
+        db.generate(at("2026-01-05T08:00"))
+        db.setState(db.tasksOf(t.id).map { it.id }, State.DONE, at("2026-01-05T22:00"))
+        db.generate(now)
+        assertEquals("a a a a", comments(t.id))
+        db.setComment(listOf(db.tasksOf(t.id).first().id), "a") // saved without a change
+        db.setComment(listOf(db.tasksOf(t.id)[1].id), "own")
+        db.save(t.copy(comment = "b"), now)
+        assertEquals("b own! a a", comments(t.id)) // finished days stay as they were
+
+        // Only an own comment keeps a withdrawn task.
+        db.save(t.copy(comment = "b", schedule = Schedule(nine, d("2026-01-20"), Repeat.DAYS)), now)
+        assertEquals("own! a a", comments(t.id))
     }
 
     @Test fun blocksOnlyGroup() {

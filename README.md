@@ -8,6 +8,7 @@ Android to-do list with blocks, repeating tasks and one sticky notification. Eve
 - A **task** is one thing to do from one time on: active, done, skipped or missed, with a comment. Finished tasks are the history.
 - A day's tasks are generated at 04:00, or at the first time if that is earlier. An active task becomes missed when the next one of its thread becomes due.
 - A task belongs to its thread while it is active and on the day it is finished, but no longer than until the next one is due. After that it cannot become active again.
+- A thread can have a comment. Its new tasks start with it, and active and today's tasks follow when it changes, except those that were given their own.
 - Deleting a thread or block only marks it as deleted. The history shows what has the mark; restoring clears it.
 - One-time tasks have a thread too. It is removed the day after the task is finished.
 
@@ -31,6 +32,12 @@ The texts are in `res/values*/strings.xml`. A new language needs such a file, an
 Database tests, on a running emulator or phone (they use a separate app, `app.todo.debug`):
 
     ./gradlew connectedDebugAndroidTest
+
+Try it with sample data, on the emulator `todo` (started if none is running) and in the same separate app:
+
+    ./test-run
+
+It has every kind of schedule, past, due and upcoming tasks in every state, comments, blocks and deletions. Every run, or a tap on "Todo sample", starts it afresh.
 
 Needs JDK 21 and the Android SDK, with its path in `local.properties` (`sdk.dir=...`).
 

@@ -1,0 +1,18 @@
+#!/bin/sh
+# Installs the separate test app on an emulator and fills it with sample data.
+# Usage: ./test-run [name of the virtual device, if none is running] [options for the emulator]
+set -e
+cd "$(dirname "$0")"
+sdk=$(sed -n 's/^sdk.dir=//p' local.properties)
+adb="$sdk/platform-tools/adb"
+./gradlew -q assembleDebug
+if ! "$adb" -e get-state >/dev/null 2>&1; then
+    avd=${1:-todo}
+    [ $# -gt 0 ] && shift
+    nohup "$sdk/emulator/emulator" -avd "$avd" "$@" >/dev/null 2>&1 &
+    "$adb" -e wait-for-device
+    until [ "$("$adb" -e shell getprop sys.boot_completed | tr -d '\r')" = 1 ]; do sleep 1; done
+fi
+# -e: only ever an emulator, never a connected phone
+"$adb" -e install -r -g app/build/outputs/apk/debug/app-debug.apk
+"$adb" -e shell am start -W -n app.todo.debug/app.todo.SampleActivity

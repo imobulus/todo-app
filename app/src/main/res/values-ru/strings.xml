@@ -15,6 +15,8 @@
     <string name="comment">Комментарий</string>
     <string name="add_comment">Добавить комментарий</string>
     <string name="edit_comment">Изменить комментарий</string>
+    <string name="thread_comment">Комментарий для каждой задачи</string>
+    <string name="comment_synced">Как у каждой задачи</string>
     <string name="name">Название</string>
     <string name="task_name">Название задачи</string>
     <string name="block_name">Название блока</string>

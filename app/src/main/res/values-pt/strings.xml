@@ -15,6 +15,8 @@
     <string name="comment">Comentário</string>
     <string name="add_comment">Adicionar comentário</string>
     <string name="edit_comment">Editar comentário</string>
+    <string name="thread_comment">Comentário para todas as tarefas</string>
+    <string name="comment_synced">Igual em todas as tarefas</string>
     <string name="name">Nome</string>
     <string name="task_name">Nome da tarefa</string>
     <string name="block_name">Nome do bloco</string>

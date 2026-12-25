@@ -15,6 +15,8 @@
     <string name="comment">备注</string>
     <string name="add_comment">添加备注</string>
     <string name="edit_comment">编辑备注</string>
+    <string name="thread_comment">每个任务的备注</string>
+    <string name="comment_synced">与每个任务相同</string>
     <string name="name">名称</string>
     <string name="task_name">任务名称</string>
     <string name="block_name">分组名称</string>
