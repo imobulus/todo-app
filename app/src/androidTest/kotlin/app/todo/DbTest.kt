@@ -274,6 +274,9 @@ class DbTest {
         db.setState(listOf(db.tasksOf(t.id).single().id), State.DONE, at("2026-01-06T03:10"))
         db.generate(at("2026-01-06T04:00"))
         assertEquals(listOf(State.DONE, State.ACTIVE), db.items(at("2026-01-06T04:00")).map { it.task.state })
+        assertEquals(1, db.history(recentSince(at("2026-01-06T04:00"))).size)
+        assertEquals(0, db.history(recentSince(at("2026-01-07T04:00"))).size)
+        assertEquals(1, db.history().size)
         assertEquals(listOf(State.ACTIVE), db.items(at("2026-01-07T04:00")).map { it.task.state })
     }
 

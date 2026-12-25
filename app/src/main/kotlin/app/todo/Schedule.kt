@@ -64,6 +64,9 @@ val DAY_START: LocalTime = LocalTime.of(4, 0)
 fun dayStart(now: LocalDateTime): LocalDateTime =
     now.toLocalDate().atTime(DAY_START).let { if (it <= now) it else it.minusDays(1) }
 
+/** From when on finished tasks and deletions count as recent: today and the hour before, so that a late tick does not vanish at once. */
+fun recentSince(now: LocalDateTime): LocalDateTime = dayStart(now).minusHours(1)
+
 fun appearsAt(date: LocalDate, time: LocalTime): LocalDateTime = date.atTime(minOf(time, DAY_START))
 
 /** The latest scheduled date on or before [day], or null if there is none. */

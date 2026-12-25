@@ -26,6 +26,9 @@ sealed interface Screen {
 
     data object Current : Screen
     data object All : Screen
+    data object History : Screen {
+        override val back = All
+    }
     data class Settings(override val back: Screen) : Screen
     data class EditThread(val thread: TaskThread, val task: Task?, override val back: Screen) : Screen
     data class EditBlock(val block: Block, override val back: Screen) : Screen
@@ -50,6 +53,7 @@ class MainActivity : ComponentActivity() {
                 when (val s = screen) {
                     Screen.Current -> CurrentScreen({ cross }, openedAt, notificationsOn, ::openNotificationSettings) { screen = it }
                     Screen.All -> AllScreen({ cross }) { screen = it }
+                    Screen.History -> HistoryScreen { screen = s.back }
                     is Screen.Settings -> SettingsScreen { screen = s.back }
                     is Screen.EditThread -> EditThreadScreen(s.thread, s.task) { screen = s.back }
                     is Screen.EditBlock -> EditBlockScreen(s.block) { screen = s.back }

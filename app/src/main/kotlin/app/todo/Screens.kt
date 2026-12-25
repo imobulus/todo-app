@@ -18,6 +18,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -54,6 +55,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.content.edit
 import java.time.DayOfWeek
@@ -780,6 +782,53 @@ private fun Modifier.sectionLine(): Modifier {
     }
 }
 
+/** [Task]s and [Deletion]s, latest first. */
+private fun loadHistory(db: Db, since: LocalDateTime? = null): List<Any> {
+    val deletions = db.deletions().filter { since == null || it.at >= since }
+    return (db.history(since).map { it.changedAt to it } + deletions.map { it.at to it }).sortedByDescending { it.first }.map { it.second }
+}
+
+/** An entry of [history], with its text starting at [start]. */
+@Composable
+private fun HistoryRow(entry: Any, history: List<Any>, modifier: Modifier, start: Dp, onView: (Task) -> Unit) {
+    val context = LocalContext.current
+    val indent = Modifier.padding(start = start - 16.dp) // ListItem brings 16 dp of its own
+    when (entry) {
+        is Task -> ListItem(
+            supportingContent = { StateText(entry.state, entry.note(entry.date.format(dateYearFormat), history.filterIsInstance<Task>())) },
+            modifier = modifier.clickable { onView(entry) }.then(indent),
+        ) { Text(entry.name) }
+        is Deletion -> ListItem(
+            supportingContent = { IconText(R.drawable.ic_trash, "Deleted", entry.at.format(momentFormat)) },
+            trailingContent = {
+                GreyButton(R.drawable.ic_undo, "Restore ${entry.name}") {
+                    Db.get(context).restore(entry)
+                    refresh(context)
+                }
+            },
+            modifier = modifier.then(indent),
+        ) { Text(entry.name, fontWeight = if (entry.isBlock) FontWeight.Bold else null) }
+    }
+}
+
+@Composable
+fun HistoryScreen(close: () -> Unit) {
+    BackHandler(onBack = close)
+    val db = Db.get(LocalContext.current)
+    val history = remember(version) { loadHistory(db) }
+    var viewing by remember { mutableStateOf<Task?>(null) }
+    Scaffold(
+        topBar = {
+            Header({ Text("History") }, navigationIcon = { IconButton(close) { Icon(painterResource(R.drawable.ic_back), "Back") } })
+        },
+    ) { padding ->
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = padding) {
+            items(history) { HistoryRow(it, history, Modifier, 16.dp) { task -> viewing = task } }
+        }
+    }
+    viewing?.let { TaskDialog(it) { viewing = null } }
+}
+
 @Composable
 fun AllScreen(cross: () -> Float, go: (Screen) -> Unit) {
     BackHandler { go(Screen.Current) }
@@ -788,8 +837,7 @@ fun AllScreen(cross: () -> Float, go: (Screen) -> Unit) {
     val blocks = remember(version) { db.blocks() }
     val threads = remember(version) { db.threads() }
     val finished = remember(version) { db.finishedByThread() }
-    val past = remember(version) { db.history() }
-    val deletions = remember(version) { db.deletions() }
+    val history = remember(version) { loadHistory(db, recentSince(LocalDateTime.now())) }
     val drag = remember { BlockDrag(db) { refresh(context) } }.apply { order = blocks.map { it.id } }
     var viewing by remember { mutableStateOf<Task?>(null) }
     val actions = rememberActions()
@@ -858,26 +906,14 @@ fun AllScreen(cross: () -> Float, go: (Screen) -> Unit) {
                 }
             }
             if (PAST_TASKS !in folded) {
-                val history = past.map { it.changedAt to it } + deletions.map { it.at to it }
-                items(history.sortedByDescending { it.first }) { (_, entry) ->
-                    val row = Modifier.sectionLine()
-                    val indent = Modifier.padding(start = FOLD_WIDTH + TASK_INDENT - 16.dp)
-                    when (entry) {
-                        is Task -> ListItem(
-                            supportingContent = { StateText(entry.state, entry.note(entry.date.format(dateYearFormat), past)) },
-                            modifier = row.clickable { viewing = entry }.then(indent),
-                        ) { Text(entry.name) }
-                        is Deletion -> ListItem(
-                            supportingContent = { IconText(R.drawable.ic_trash, "Deleted", entry.at.format(momentFormat)) },
-                            trailingContent = {
-                                GreyButton(R.drawable.ic_undo, "Restore ${entry.name}") {
-                                    db.restore(entry)
-                                    refresh(context)
-                                }
-                            },
-                            modifier = row.then(indent),
-                        ) { Text(entry.name, fontWeight = if (entry.isBlock) FontWeight.Bold else null) }
-                    }
+                items(history) { HistoryRow(it, history, Modifier.sectionLine(), FOLD_WIDTH + TASK_INDENT) { task -> viewing = task } }
+                item(key = "full history") {
+                    Text(
+                        "Show full",
+                        Modifier.fillMaxWidth().sectionLine().clickable { go(Screen.History) }
+                            .padding(start = FOLD_WIDTH + TASK_INDENT, top = 14.dp, bottom = 14.dp),
+                        color = MaterialTheme.colorScheme.primary,
+                    )
                 }
             }
             item { Spacer(Modifier.height(88.dp)) }
