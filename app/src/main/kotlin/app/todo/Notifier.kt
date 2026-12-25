@@ -24,8 +24,8 @@ private const val SNOOZE = "app.todo.SNOOZE"
 private const val CHOOSE_SNOOZE = "app.todo.CHOOSE_SNOOZE"
 private const val DISMISSED = "app.todo.DISMISSED"
 
-/** The snooze buttons and their minutes. The first one is used if nothing is chosen in time. */
-private val SNOOZES = listOf("✓ 30min" to 30, "1h" to 60, "2h" to 120)
+/** The minutes of the snooze buttons. The first one is used if nothing is chosen in time. */
+private val SNOOZES = listOf(30, 60, 120)
 
 /** How long the choice stays, as in countdown.xml, and a moment for the notification to appear. */
 private const val CHOICE_MILLIS = 3000L + 300
@@ -52,8 +52,8 @@ fun refresh(context: Context) {
     // Times further ahead than possible mean the clock was set back; ignore them.
     val choiceUntil = prefs.getLong("choiceUntil", 0).takeIf { it <= nowMs + CHOICE_MILLIS && due.isNotEmpty() } ?: 0
     val choosing = choiceUntil > nowMs
-    val snoozeUntil = if (choiceUntil in 1..nowMs) choiceUntil + minutes(SNOOZES.first().second)
-        else prefs.getLong("snoozeUntil", 0).takeIf { it <= nowMs + minutes(SNOOZES.last().second) } ?: 0
+    val snoozeUntil = if (choiceUntil in 1..nowMs) choiceUntil + minutes(SNOOZES.first())
+        else prefs.getLong("snoozeUntil", 0).takeIf { it <= nowMs + minutes(SNOOZES.last()) } ?: 0
     val lastCheck = prefs.getLong("lastCheck", nowMs)
     val alert = snoozeUntil in lastCheck + 1..nowMs || due.any { it.due.millis() in lastCheck + 1..nowMs }
 
@@ -85,14 +85,15 @@ fun refresh(context: Context) {
 
 @Suppress("MissingPermission") // without the permission notify() does nothing, and the task list says so
 private fun notify(context: Context, manager: NotificationManagerCompat, due: List<Item>, alert: Boolean, choosing: Boolean) {
+    val texts = context.localized()
     manager.createNotificationChannel(
-        NotificationChannelCompat.Builder(CHANNEL, NotificationManagerCompat.IMPORTANCE_DEFAULT).setName("Tasks left").build()
+        NotificationChannelCompat.Builder(CHANNEL, NotificationManagerCompat.IMPORTANCE_DEFAULT).setName(texts.getString(R.string.channel)).build()
     )
     val open = PendingIntent.getActivity(
         context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
     val names = due.joinToString("\n") { it.task.name }
-    val title = if (due.size == 1) "1 task left" else "${due.size} tasks left"
+    val title = texts.resources.getQuantityString(R.plurals.tasks_left, due.size, due.size)
     val notification = NotificationCompat.Builder(context, CHANNEL)
         .setSmallIcon(R.drawable.ic_check)
         .setContentTitle(title)
@@ -107,10 +108,13 @@ private fun notify(context: Context, manager: NotificationManagerCompat, due: Li
         val view = RemoteViews(context.packageName, R.layout.snooze)
         view.setTextViewText(R.id.title, title)
         view.setTextViewText(R.id.names, names)
-        for ((label, minutes) in SNOOZES) notification.addAction(0, label, broadcast(context, SNOOZE, minutes))
+        for (minutes in SNOOZES) {
+            val label = if (minutes < 60) texts.getString(R.string.minutes, minutes) else texts.getString(R.string.hours, minutes / 60)
+            notification.addAction(0, if (minutes == SNOOZES.first()) "✓ $label" else label, broadcast(context, SNOOZE, minutes))
+        }
         notification.setStyle(NotificationCompat.DecoratedCustomViewStyle()).setCustomBigContentView(view)
     } else {
-        notification.setStyle(NotificationCompat.BigTextStyle().bigText(names)).addAction(0, "Snooze", broadcast(context, CHOOSE_SNOOZE))
+        notification.setStyle(NotificationCompat.BigTextStyle().bigText(names)).addAction(0, texts.getString(R.string.snooze), broadcast(context, CHOOSE_SNOOZE))
     }
     manager.notify(1, notification.build())
 }

@@ -48,6 +48,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextLayoutResult
@@ -65,9 +67,7 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.ZoneOffset
-import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
-import java.util.Locale
 import kotlinx.coroutines.delay
 
 private const val OPTIONS_MILLIS = 5000L
@@ -75,11 +75,6 @@ private const val ACTIONS_MILLIS = 2000L
 
 /** Where the title of a new block is typed, as opposed to that of a new task in a block. */
 private const val NEW_BLOCK = -1L
-
-private val dateFormat = DateTimeFormatter.ofPattern("EEE d MMM", Locale.ENGLISH)
-private val dateYearFormat = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH)
-
-private val momentFormat = DateTimeFormatter.ofPattern("d MMM yyyy, HH:mm", Locale.ENGLISH)
 
 /** Which row shows its actions after a tap; they fade after [ACTIONS_MILLIS]. */
 private class Actions {
@@ -120,8 +115,8 @@ private fun addThread(db: Db, context: Context, name: String, block: Block): Ite
     return db.items(now).find { it.thread?.id == id }
 }
 
-private enum class Drawer(val icon: Int, val label: String) {
-    FINISHED(R.drawable.ic_flag, "Completed today"), UPCOMING(R.drawable.ic_clock, "Upcoming")
+private enum class Drawer(val icon: Int, val label: Int) {
+    FINISHED(R.drawable.ic_flag, R.string.completed_today), UPCOMING(R.drawable.ic_clock, R.string.upcoming)
 }
 
 @Composable
@@ -189,8 +184,8 @@ fun CurrentScreen(cross: () -> Float, openedAt: LocalDateTime, notificationsOn: 
     fun Options(keys: Set<Long>) {
         val tasks = items.map { it.task }.filter { it.id in keys }
         val skipped = tasks.isNotEmpty() && tasks.all { it.state == State.SKIPPED }
-        GreyToggle(R.drawable.ic_skip, "Skipped", skipped) { setSkipped(keys, it) }
-        GreyButton(R.drawable.ic_edit, if (tasks.any { it.comment.isNotEmpty() }) "Edit comment" else "Add comment") { commenting = keys }
+        GreyToggle(R.drawable.ic_skip, stringResource(R.string.state_skipped), skipped) { setSkipped(keys, it) }
+        GreyButton(R.drawable.ic_edit, if (tasks.any { it.comment.isNotEmpty() }) stringResource(R.string.edit_comment) else stringResource(R.string.add_comment)) { commenting = keys }
     }
 
     /** What lies over the end of a row: options after a tick, actions after a tap. So neither changes the row's height. */
@@ -233,8 +228,8 @@ fun CurrentScreen(cross: () -> Float, openedAt: LocalDateTime, notificationsOn: 
                 if (!leftHanded) box()
             }
             RowEnd(options.find { it == setOf(item.task.id) && !inFinished }, actions.row == row, deleting, Modifier.padding(end = if (leftHanded) 0.dp else 48.dp)) {
-                if (item.thread != null) GreyButton(R.drawable.ic_trash, "Delete", onClick = delete)
-                GreyButton(R.drawable.ic_change, "Edit") { open(item) }
+                if (item.thread != null) GreyButton(R.drawable.ic_trash, stringResource(R.string.delete), onClick = delete)
+                GreyButton(R.drawable.ic_change, stringResource(R.string.edit)) { open(item) }
             }
         }
     }
@@ -252,10 +247,10 @@ fun CurrentScreen(cross: () -> Float, openedAt: LocalDateTime, notificationsOn: 
 
     Scaffold(
         topBar = {
-            Header({ Text(now.format(dateFormat)) }) { SettingsButton { go(Screen.Settings(Screen.Current)) } }
+            Header({ Text(now.format(dateFormat).capitalized()) }) { SettingsButton { go(Screen.Settings(Screen.Current)) } }
         },
         floatingActionButton = {
-            MainButtons(cross, "All tasks", { go(Screen.All) }) {
+            MainButtons(cross, stringResource(R.string.all_tasks), { go(Screen.All) }) {
                 go(Screen.EditThread(TaskThread(name = "", schedule = onceAt(LocalDateTime.now())), null, Screen.Current))
             }
         },
@@ -264,13 +259,13 @@ fun CurrentScreen(cross: () -> Float, openedAt: LocalDateTime, notificationsOn: 
         DragList(drag, padding) {
             if (!notificationsOn) item {
                 Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Notifications are off, so you won't be reminded.", Modifier.weight(1f), MaterialTheme.colorScheme.error)
-                    IconButton(openSettings) { Icon(painterResource(R.drawable.ic_bell), "Turn on notifications") }
+                    Text(stringResource(R.string.notifications_off), Modifier.weight(1f), MaterialTheme.colorScheme.error)
+                    IconButton(openSettings) { Icon(painterResource(R.drawable.ic_bell), stringResource(R.string.turn_on_notifications)) }
                 }
             }
             item(key = NO_BLOCK) {
                 Column(Modifier.fillMaxWidth().heightIn(min = 24.dp).dropTarget(drag, NO_BLOCK)) {
-                    if (current.isEmpty()) Text("Nothing left to do.", Modifier.padding(16.dp))
+                    if (current.isEmpty()) Text(stringResource(R.string.nothing_left), Modifier.padding(16.dp))
                     current.filter { it.block == null }.forEach { key(it.task.id) { ItemRow(it) } }
                 }
             }
@@ -284,13 +279,13 @@ fun CurrentScreen(cross: () -> Float, openedAt: LocalDateTime, notificationsOn: 
                         BlockTitle(block, done, dim = group.isEmpty(), foldedToday) { actions.show(block.id) }
                         RowEnd(options.find { it.size > 1 && keys.containsAll(it) }, actions.row == block.id, deleting) {
                             // Edit is next to where a tap folds, as hitting it by mistake does no harm.
-                            GreyButton(R.drawable.ic_change, "Edit block", NARROW) { go(Screen.EditBlock(block, Screen.Current)) }
-                            GreyButton(R.drawable.ic_trash, "Delete block", NARROW, delete)
-                            if (group.isNotEmpty()) GreyToggle(R.drawable.ic_check, "Whole block done", done, NARROW) {
+                            GreyButton(R.drawable.ic_change, stringResource(R.string.edit_block), NARROW) { go(Screen.EditBlock(block, Screen.Current)) }
+                            GreyButton(R.drawable.ic_trash, stringResource(R.string.delete_block), NARROW, delete)
+                            if (group.isNotEmpty()) GreyToggle(R.drawable.ic_check, stringResource(R.string.block_done), done, NARROW) {
                                 if (it) tick(group) else untick(keys)
                                 actions.show(null)
                             }
-                            GreyButton(R.drawable.ic_add, "Add task to ${block.name}", NARROW) {
+                            GreyButton(R.drawable.ic_add, stringResource(R.string.add_task_to, block.name), NARROW) {
                                 foldedToday -= block.id
                                 adding = block.id
                             }
@@ -317,7 +312,7 @@ fun CurrentScreen(cross: () -> Float, openedAt: LocalDateTime, notificationsOn: 
                             Modifier.weight(1f).heightIn(min = 48.dp).selectable(drawer == each) { drawer = each.takeIf { it != drawer } },
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Icon(painterResource(each.icon), each.label, Modifier.padding(horizontal = 12.dp).size(20.dp), tint = color)
+                            Icon(painterResource(each.icon), stringResource(each.label), Modifier.padding(horizontal = 12.dp).size(20.dp), tint = color)
                             HorizontalDivider(Modifier.weight(1f), color = color)
                         }
                     }
@@ -334,7 +329,7 @@ fun CurrentScreen(cross: () -> Float, openedAt: LocalDateTime, notificationsOn: 
         val commented = items.filter { it.task.id in keys }
         TextDialog(
             commented.singleOrNull()?.task?.name ?: commented.firstOrNull()?.block?.name.orEmpty(),
-            commented.firstOrNull()?.task?.comment.orEmpty(), "Comment", { commenting = null },
+            commented.firstOrNull()?.task?.comment.orEmpty(), stringResource(R.string.comment), { commenting = null },
         ) {
             db.setComment(keys, it)
             taps++
@@ -365,7 +360,7 @@ private fun afterDelete(context: Context) {
     val prefs = context.getSharedPreferences("hints", Context.MODE_PRIVATE)
     if (prefs.getBoolean("deleted", false)) return
     prefs.edit { putBoolean("deleted", true) }
-    Toast.makeText(context, "Removals can be reverted in history", Toast.LENGTH_LONG).show()
+    Toast.makeText(context, R.string.removals_hint, Toast.LENGTH_LONG).show()
 }
 
 /** For the icons of a block, which are up to four and should cover little of its title. */
@@ -421,18 +416,20 @@ private fun FadingButtons(visible: Boolean, exit: ExitTransition = SLOW_FADE, co
     }
 
 /** Without a ripple: the icons that appear are the feedback, and would cut it off. */
+@Composable
 private fun Modifier.showsActions(onClick: () -> Unit) =
-    clickable(interactionSource = null, indication = null, onClickLabel = "Show actions", onClick = onClick)
+    clickable(interactionSource = null, indication = null, onClickLabel = stringResource(R.string.show_actions), onClick = onClick)
 
 /** A tap folds the block, except on the right quarter, where it shows the actions. */
 @Composable
 private fun BlockTitle(
     block: Block, done: Boolean, dim: Boolean, folded: MutableSet<Long>, subtitle: (@Composable () -> Unit)? = null, onActions: () -> Unit,
 ) = Box {
+    val actionsLabel = stringResource(R.string.actions_for, block.name)
     // Behind the texts, which let taps through, because screen readers skip what is covered.
     Row(Modifier.matchParentSize()) {
-        Box(Modifier.weight(3f).fillMaxHeight().folds(block.id, "Tasks in ${block.name}", folded))
-        Box(Modifier.weight(1f).fillMaxHeight().showsActions(onActions).semantics { contentDescription = "Actions for ${block.name}" })
+        Box(Modifier.weight(3f).fillMaxHeight().folds(block.id, stringResource(R.string.tasks_in, block.name), folded))
+        Box(Modifier.weight(1f).fillMaxHeight().showsActions(onActions).semantics { contentDescription = actionsLabel })
     }
     Row(verticalAlignment = if (subtitle == null) Alignment.CenterVertically else Alignment.Top) {
         FoldIcon(block.id !in folded)
@@ -452,15 +449,15 @@ private fun BlockTitle(
 @Composable
 private fun DialogButtons(onBack: () -> Unit, onSave: () -> Unit, onDelete: (() -> Unit)? = null) =
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        IconButton(onBack) { Icon(painterResource(R.drawable.ic_back), "Back") }
-        if (onDelete != null) TrashButton("Delete", onDelete)
+        IconButton(onBack) { Icon(painterResource(R.drawable.ic_back), stringResource(R.string.back)) }
+        if (onDelete != null) TrashButton(stringResource(R.string.delete), onDelete)
         SaveButton(onSave)
     }
 
 @Composable
 private fun SaveButton(onClick: () -> Unit) = IconButton(
     onClick, colors = IconButtonDefaults.iconButtonColors(contentColor = MaterialTheme.colorScheme.primary),
-) { Icon(painterResource(R.drawable.ic_check), "Save") }
+) { Icon(painterResource(R.drawable.ic_check), stringResource(R.string.save)) }
 
 @Composable
 private fun TrashButton(label: String, onClick: () -> Unit) = IconButton(onClick) {
@@ -515,7 +512,7 @@ private fun NameField(label: String, bold: Boolean, onCancel: () -> Unit, modifi
 @Composable
 private fun NewBlockField(onAdded: (Long) -> Unit = {}, onClose: () -> Unit) {
     val context = LocalContext.current
-    NameField("Block name", bold = true, onClose, Modifier.padding(start = FOLD_WIDTH)) {
+    NameField(stringResource(R.string.block_name), bold = true, onClose, Modifier.padding(start = FOLD_WIDTH)) {
         if (it.isNotEmpty()) onAdded(Db.get(context).save(Block(name = it, schedule = onceAt(LocalDateTime.now())), LocalDateTime.now()))
         onClose()
         refresh(context)
@@ -524,7 +521,7 @@ private fun NewBlockField(onAdded: (Long) -> Unit = {}, onClose: () -> Unit) {
 
 @Composable
 private fun AddBlockButton(onClick: () -> Unit) = IconButton(onClick) {
-    Icon(painterResource(R.drawable.ic_add), "Add block", Modifier.size(18.dp), tint = MaterialTheme.colorScheme.outline)
+    Icon(painterResource(R.drawable.ic_add), stringResource(R.string.add_block), Modifier.size(18.dp), tint = MaterialTheme.colorScheme.outline)
 }
 
 /** A task being named, where its name will be. */
@@ -532,10 +529,18 @@ private fun AddBlockButton(onClick: () -> Unit) = IconButton(onClick) {
 private fun TaskNameField(onCancel: () -> Unit, onSave: (String) -> Unit) =
     if (leftHanded) Row(Modifier.fillMaxWidth().padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Checkbox(false, null, Modifier.size(48.dp), enabled = false)
-        NameField("Task name", bold = false, onCancel, onSave = onSave)
-    } else NameField("Task name", bold = false, onCancel, Modifier.padding(start = FOLD_WIDTH + TASK_INDENT), onSave)
+        NameField(stringResource(R.string.task_name), bold = false, onCancel, onSave = onSave)
+    } else NameField(stringResource(R.string.task_name), bold = false, onCancel, Modifier.padding(start = FOLD_WIDTH + TASK_INDENT), onSave)
 
-private fun State.label() = name.lowercase().replaceFirstChar(Char::uppercase)
+@Composable
+private fun State.label() = stringResource(
+    when (this) {
+        State.ACTIVE -> R.string.state_active
+        State.DONE -> R.string.state_done
+        State.SKIPPED -> R.string.state_skipped
+        State.MISSED -> R.string.state_missed
+    }
+)
 
 private val State.icon
     get() = when (this) {
@@ -586,9 +591,9 @@ private fun TaskFields(
         }
         Text(state.label(), Modifier.padding(start = 8.dp), style = MaterialTheme.typography.bodyMedium)
     }
-    HintField(comment, onComment, "Comment")
-    IconText(R.drawable.ic_add, "Created", task.createdAt.format(momentFormat))
-    IconText(R.drawable.ic_history, "State changed", task.changedAt.format(momentFormat))
+    HintField(comment, onComment, stringResource(R.string.comment))
+    IconText(R.drawable.ic_add, stringResource(R.string.created), task.createdAt.format(momentFormat))
+    IconText(R.drawable.ic_history, stringResource(R.string.state_changed), task.changedAt.format(momentFormat))
 }
 
 /** The task-only window. Leaving it saves. */
@@ -616,7 +621,7 @@ private fun TaskDialog(task: Task, onClose: () -> Unit) {
             }
         },
         confirmButton = {
-            Row(Modifier.fillMaxWidth()) { IconButton(back) { Icon(painterResource(R.drawable.ic_back), "Back") } }
+            Row(Modifier.fillMaxWidth()) { IconButton(back) { Icon(painterResource(R.drawable.ic_back), stringResource(R.string.back)) } }
         },
     )
 }
@@ -624,7 +629,7 @@ private fun TaskDialog(task: Task, onClose: () -> Unit) {
 /** The two big buttons in the corner of the thumb, "add" outermost. */
 @Composable
 private fun MainButtons(cross: () -> Float, menuLabel: String, onMenu: () -> Unit, onAdd: () -> Unit) {
-    val add = @Composable { FloatingActionButton(onAdd) { Icon(painterResource(R.drawable.ic_add), "Add task") } }
+    val add = @Composable { FloatingActionButton(onAdd) { Icon(painterResource(R.drawable.ic_add), stringResource(R.string.add_task)) } }
     Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
         if (leftHanded) add()
         MenuButton(cross, menuLabel, onMenu)
@@ -633,7 +638,7 @@ private fun MainButtons(cross: () -> Float, menuLabel: String, onMenu: () -> Uni
 }
 
 @Composable
-private fun SettingsButton(onClick: () -> Unit) = GreyButton(R.drawable.ic_settings, "Settings", onClick = onClick)
+private fun SettingsButton(onClick: () -> Unit) = GreyButton(R.drawable.ic_settings, stringResource(R.string.settings), onClick = onClick)
 
 /** Three vertical lines when [cross] is 0, a cross when it is 1. */
 @Composable
@@ -687,28 +692,32 @@ private fun ScheduleLine(schedule: Schedule, block: Schedule? = null, finished: 
     if (showTimes || showDays || finished != null) FlowRow(
         Modifier.padding(top = 2.dp), Arrangement.spacedBy(14.dp), Arrangement.spacedBy(2.dp),
     ) {
-        if (showTimes) IconText(R.drawable.ic_bell, "Notify at", schedule.times.joinToString("  "))
+        if (showTimes) IconText(R.drawable.ic_bell, stringResource(R.string.notify_at), schedule.times.joinToString("  "))
         val n = schedule.every
         if (showDays) when (schedule.repeat) {
-            Repeat.ONCE -> IconText(R.drawable.ic_calendar, "Once on", schedule.start.format(dateYearFormat))
+            Repeat.ONCE -> IconText(R.drawable.ic_calendar, stringResource(R.string.once_on), schedule.start.format(dateYearFormat))
             Repeat.DATES -> {
                 val left = schedule.dates.filterKeys { it >= LocalDate.now() }.ifEmpty { schedule.dates.filterKeys { it == schedule.dates.keys.max() } }
                 for ((date, times) in left.entries.take(3)) {
-                    IconText(R.drawable.ic_calendar, "On", "${date.format(dateFormat)}  ${times.joinToString("  ")}")
+                    IconText(R.drawable.ic_calendar, stringResource(R.string.on_date), "${date.format(dateFormat)}  ${times.joinToString("  ")}")
                 }
                 if (left.size > 3) SmallGreyText("+${left.size - 3}")
             }
-            Repeat.DAYS -> IconText(R.drawable.ic_repeat, "Every", if (n == 1L) "day" else "$n days")
+            Repeat.DAYS -> IconText(R.drawable.ic_repeat, stringResource(R.string.repeat), if (n == 1L) stringResource(R.string.daily) else pluralStringResource(R.plurals.days, n.toInt(), n))
             Repeat.WEEKDAYS -> IconText(
-                R.drawable.ic_repeat, "Every", DayOfWeek.entries.filter { n.hasBit(it.ordinal) }.joinToString(" ") { it.short() },
+                R.drawable.ic_repeat, stringResource(R.string.repeat), DayOfWeek.entries.filter { n.hasBit(it.ordinal) }.joinToString(" ") { it.short() },
             )
             Repeat.MONTHDAYS -> {
-                IconText(R.drawable.ic_repeat, "Every", "month")
-                IconText(R.drawable.ic_calendar, "On days", (MONTH_DAYS + MONTH_END).filter(n::hasBit).joinToString("  ", transform = ::monthDay))
+                IconText(R.drawable.ic_repeat, stringResource(R.string.repeat), stringResource(R.string.monthly))
+                val last = stringResource(R.string.last_day)
+                IconText(
+                    R.drawable.ic_calendar, stringResource(R.string.on_days),
+                    (MONTH_DAYS + MONTH_END).filter(n::hasBit).joinToString("  ") { monthDay(it, last) },
+                )
             }
             Repeat.MONTHS -> {
-                IconText(R.drawable.ic_repeat, "Every", if (n == 1L) "month" else "$n months")
-                IconText(R.drawable.ic_calendar, "On day", "${schedule.start.dayOfMonth}")
+                IconText(R.drawable.ic_repeat, stringResource(R.string.repeat), if (n == 1L) stringResource(R.string.monthly) else pluralStringResource(R.plurals.months, n.toInt(), n))
+                IconText(R.drawable.ic_calendar, stringResource(R.string.on_day), "${schedule.start.dayOfMonth}")
             }
         }
         if (finished != null) StateText(finished.state, "")
@@ -719,13 +728,13 @@ private fun ScheduleLine(schedule: Schedule, block: Schedule? = null, finished: 
 private val MONTH_DAYS = 0..30
 private val MONTH_END = (LAST_DAY_BIT + 6 downTo LAST_DAY_BIT).toList()
 
-private fun monthDay(bit: Int) = when {
+private fun monthDay(bit: Int, last: String) = when {
     bit < LAST_DAY_BIT -> "${bit + 1}"
-    bit == LAST_DAY_BIT -> "last"
+    bit == LAST_DAY_BIT -> last
     else -> "−${bit - LAST_DAY_BIT + 1}"
 }
 
-private fun DayOfWeek.short() = getDisplayName(TextStyle.SHORT, Locale.ENGLISH)
+private fun DayOfWeek.short() = getDisplayName(TextStyle.SHORT, textLocale)
 
 /** Where the titles of blocks start, after the triangles. */
 private val FOLD_WIDTH = 36.dp
@@ -795,7 +804,7 @@ private fun LazyListScope.historyItems(history: Map<LocalDate, List<Any>>, start
     for ((day, entries) in history) {
         item(key = "day $day") {
             Text(
-                day.format(if (day.year == LocalDate.now().year) dateFormat else dateYearFormat),
+                day.format(if (day.year == LocalDate.now().year) dateFormat else dateYearFormat).capitalized(),
                 (if (line) Modifier.sectionLine() else Modifier).fillMaxWidth().padding(start = start, top = 16.dp, bottom = 4.dp),
                 color = MaterialTheme.colorScheme.outline, style = MaterialTheme.typography.titleSmall,
             )
@@ -815,9 +824,9 @@ private fun HistoryRow(entry: Any, day: List<Any>, modifier: Modifier, start: Dp
             modifier = modifier.clickable { onView(entry) }.then(indent),
         ) { Text(entry.name) }
         is Deletion -> ListItem(
-            supportingContent = { IconText(R.drawable.ic_trash, "Deleted", "") },
+            supportingContent = { IconText(R.drawable.ic_trash, stringResource(R.string.deleted), "") },
             trailingContent = {
-                GreyButton(R.drawable.ic_undo, "Restore ${entry.name}") {
+                GreyButton(R.drawable.ic_undo, stringResource(R.string.restore, entry.name)) {
                     Db.get(context).restore(entry)
                     refresh(context)
                 }
@@ -835,7 +844,7 @@ fun HistoryScreen(close: () -> Unit) {
     var viewing by remember { mutableStateOf<Task?>(null) }
     Scaffold(
         topBar = {
-            Header({ Text("History") }, navigationIcon = { IconButton(close) { Icon(painterResource(R.drawable.ic_back), "Back") } })
+            Header({ Text(stringResource(R.string.history)) }, navigationIcon = { IconButton(close) { Icon(painterResource(R.drawable.ic_back), stringResource(R.string.back)) } })
         },
     ) { padding ->
         LazyColumn(Modifier.fillMaxSize(), contentPadding = padding) {
@@ -874,10 +883,10 @@ fun AllScreen(cross: () -> Float, go: (Screen) -> Unit) {
 
     Scaffold(
         topBar = {
-            Header({ Text("All tasks") }) { SettingsButton { go(Screen.Settings(Screen.All)) } }
+            Header({ Text(stringResource(R.string.all_tasks)) }) { SettingsButton { go(Screen.Settings(Screen.All)) } }
         },
         floatingActionButton = {
-            MainButtons(cross, "Back to current tasks", { go(Screen.Current) }) {
+            MainButtons(cross, stringResource(R.string.current_tasks), { go(Screen.Current) }) {
                 go(Screen.EditThread(TaskThread(name = "", schedule = onceAt(LocalDateTime.now())), null, Screen.All))
             }
         },
@@ -887,7 +896,7 @@ fun AllScreen(cross: () -> Float, go: (Screen) -> Unit) {
             item(key = NO_BLOCK) {
                 Column(Modifier.fillMaxWidth().heightIn(min = 24.dp).dropTarget(drag, NO_BLOCK)) {
                     val group = threads.filter { it.blockId == null }
-                    if (group.isNotEmpty()) FoldTriangle(NO_BLOCK, "Tasks without a block")
+                    if (group.isNotEmpty()) FoldTriangle(NO_BLOCK, stringResource(R.string.no_block))
                     AnimatedVisibility(NO_BLOCK !in folded) { Column(Modifier.sectionLine()) { group.forEach { ThreadRow(it) } } }
                 }
             }
@@ -896,9 +905,9 @@ fun AllScreen(cross: () -> Float, go: (Screen) -> Unit) {
                     BlockHeader(block, Modifier.dragRow(drag, Dragged(block.id, isBlock = true), block.name)) { deleting, delete ->
                         BlockTitle(block, done = false, dim = false, folded, { ScheduleLine(block.schedule) }) { actions.show(block.id) }
                         FadingButtons(actions.row == block.id && !deleting, if (deleting) ExitTransition.None else SLOW_FADE) {
-                            GreyButton(R.drawable.ic_change, "Edit block", NARROW) { go(Screen.EditBlock(block, Screen.All)) }
-                            GreyButton(R.drawable.ic_trash, "Delete block", NARROW, delete)
-                            GreyButton(R.drawable.ic_add, "Add task to ${block.name}", NARROW) {
+                            GreyButton(R.drawable.ic_change, stringResource(R.string.edit_block), NARROW) { go(Screen.EditBlock(block, Screen.All)) }
+                            GreyButton(R.drawable.ic_trash, stringResource(R.string.delete_block), NARROW, delete)
+                            GreyButton(R.drawable.ic_add, stringResource(R.string.add_task_to, block.name), NARROW) {
                                 folded -= block.id
                                 adding = block.id
                             }
@@ -908,7 +917,7 @@ fun AllScreen(cross: () -> Float, go: (Screen) -> Unit) {
                         Column(Modifier.sectionLine()) {
                             threads.filter { it.blockId == block.id }.forEach { ThreadRow(it, block) }
                             if (adding == block.id) NameField(
-                                "Task name", bold = false, { adding = null }, Modifier.padding(start = FOLD_WIDTH + TASK_INDENT),
+                                stringResource(R.string.task_name), bold = false, { adding = null }, Modifier.padding(start = FOLD_WIDTH + TASK_INDENT),
                             ) { add(it, block) }
                         }
                     }
@@ -917,7 +926,7 @@ fun AllScreen(cross: () -> Float, go: (Screen) -> Unit) {
             if (adding == NEW_BLOCK) item(key = "new block") { NewBlockField { adding = null } }
             item(key = "past") {
                 Row(Modifier.padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    HistoryLine(PAST_TASKS, "Past tasks", Modifier.weight(1f))
+                    HistoryLine(PAST_TASKS, stringResource(R.string.past_tasks), Modifier.weight(1f))
                     AddBlockButton { adding = NEW_BLOCK }
                 }
             }
@@ -925,7 +934,7 @@ fun AllScreen(cross: () -> Float, go: (Screen) -> Unit) {
                 historyItems(history, FOLD_WIDTH, line = true) { viewing = it }
                 item(key = "full history") {
                     Text(
-                        "Show full",
+                        stringResource(R.string.show_full),
                         Modifier.fillMaxWidth().sectionLine().clickable { go(Screen.History) }
                             .padding(start = FOLD_WIDTH + TASK_INDENT, top = 14.dp, bottom = 14.dp),
                         color = MaterialTheme.colorScheme.primary,
@@ -970,7 +979,7 @@ private fun Times(times: List<LocalTime>, onChange: (List<LocalTime>) -> Unit) {
     var adding by remember { mutableStateOf(false) }
     FlowRow(itemVerticalAlignment = Alignment.CenterVertically) {
         times.forEach { ValueText("$it") { editing = it } }
-        GreyButton(R.drawable.ic_add, "Add time") { adding = true }
+        GreyButton(R.drawable.ic_add, stringResource(R.string.add_time)) { adding = true }
     }
     editing?.let { old ->
         val delete = {
@@ -1028,13 +1037,13 @@ private fun DatesField(dates: Map<LocalDate, List<LocalTime>>, onChange: (Map<Lo
     var editing by remember { mutableStateOf<LocalDate?>(null) }
     var adding by remember { mutableStateOf(false) }
     for ((date, times) in dates) key(date) {
-        IconRow(R.drawable.ic_calendar, "On") {
+        IconRow(R.drawable.ic_calendar, stringResource(R.string.on_date)) {
             ValueText(date.format(dateFormat)) { editing = date }
             Times(times) { onChange(dates + (date to it)) }
         }
     }
     IconButton({ adding = true }, Modifier.offset(x = (-12).dp)) {
-        Icon(painterResource(R.drawable.ic_add), "Add date", tint = MaterialTheme.colorScheme.outline)
+        Icon(painterResource(R.drawable.ic_add), stringResource(R.string.add_date), tint = MaterialTheme.colorScheme.outline)
     }
 
     /** A date that is there already gets the times as well. */
@@ -1094,9 +1103,9 @@ private fun EditWindow(
     Scaffold(
         topBar = {
             Header(
-                navigationIcon = { IconButton(back) { Icon(painterResource(R.drawable.ic_back), "Back") } },
+                navigationIcon = { IconButton(back) { Icon(painterResource(R.drawable.ic_back), stringResource(R.string.back)) } },
                 actions = {
-                    if (onDelete != null) TrashButton("Delete") {
+                    if (onDelete != null) TrashButton(stringResource(R.string.delete)) {
                         deleted = true
                         onDelete()
                         close()
@@ -1109,7 +1118,7 @@ private fun EditWindow(
             Modifier.padding(padding).imePadding().verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            HintField(name, onName, "Name")
+            HintField(name, onName, stringResource(R.string.name))
             content()
         }
     }
@@ -1150,7 +1159,28 @@ private fun MonthDaysField(days: Long, onChange: (Long) -> Unit) = Column {
             for (bit in week) IconToggleButton(
                 days.hasBit(bit), { onChange(days.toggled(bit)) },
                 colors = IconButtonDefaults.iconToggleButtonColors(checkedContainerColor = MaterialTheme.colorScheme.secondaryContainer),
-            ) { Text(monthDay(bit), style = MaterialTheme.typography.bodyMedium) }
+            ) { Text(monthDay(bit, stringResource(R.string.last_day)), style = MaterialTheme.typography.bodyMedium) }
+        }
+    }
+}
+
+/** The name of what is [selected]; a tap lists all [names] to choose from. */
+@Composable
+fun <T> Dropdown(names: Map<T, String>, selected: T, onSelect: (T) -> Unit) = Box {
+    var choosing by remember { mutableStateOf(false) }
+    Row(
+        Modifier.clip(MaterialTheme.shapes.small).clickable { choosing = true }.padding(horizontal = 8.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(names.getValue(selected))
+        Icon(painterResource(R.drawable.ic_dropdown), stringResource(R.string.choose), tint = MaterialTheme.colorScheme.outline)
+    }
+    DropdownMenu(choosing, { choosing = false }) {
+        names.forEach { (value, name) ->
+            DropdownMenuItem({ Text(name) }, {
+                onSelect(value)
+                choosing = false
+            })
         }
     }
 }
@@ -1159,35 +1189,18 @@ private fun MonthDaysField(days: Long, onChange: (Long) -> Unit) = Column {
 private fun ScheduleFields(draft: ScheduleDraft) {
     val schedule = draft.schedule
     val names = mapOf(
-        Repeat.ONCE to "Once", Repeat.DATES to "Several times", Repeat.DAYS to "Every N days", Repeat.WEEKDAYS to "Days of week",
-        Repeat.MONTHDAYS to "Days of month", Repeat.MONTHS to "Every N months",
+        Repeat.ONCE to stringResource(R.string.once), Repeat.DATES to stringResource(R.string.several_times), Repeat.DAYS to stringResource(R.string.every_n_days), Repeat.WEEKDAYS to stringResource(R.string.days_of_week),
+        Repeat.MONTHDAYS to stringResource(R.string.days_of_month), Repeat.MONTHS to stringResource(R.string.every_n_months),
     )
-    var choosing by remember { mutableStateOf(false) }
     val setStart = { date: LocalDate -> draft.schedule = schedule.copy(start = date) }
 
-    IconRow(R.drawable.ic_repeat, "Repeat") {
-        Box {
-            Row(
-                Modifier.clip(MaterialTheme.shapes.small).clickable { choosing = true }.padding(horizontal = 8.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(names.getValue(schedule.repeat))
-                Icon(painterResource(R.drawable.ic_dropdown), "Choose", tint = MaterialTheme.colorScheme.outline)
-            }
-            DropdownMenu(choosing, { choosing = false }) {
-                names.forEach { (repeat, name) ->
-                    DropdownMenuItem({ Text(name) }, {
-                        draft.schedule = schedule.copy(repeat = repeat)
-                        choosing = false
-                    })
-                }
-            }
-        }
+    IconRow(R.drawable.ic_repeat, stringResource(R.string.repeat)) {
+        Dropdown(names, schedule.repeat) { draft.schedule = schedule.copy(repeat = it) }
         if (schedule.repeat == Repeat.ONCE) {
             val time = schedule.times.first()
             var pickingTime by remember { mutableStateOf(false) }
-            DatePick(schedule.start, setStart) { text, open -> BoxedText(text, "Change date", open) }
-            BoxedText("$time", "Change time") { pickingTime = true }
+            DatePick(schedule.start, setStart) { text, open -> BoxedText(text, stringResource(R.string.change_date), open) }
+            BoxedText("$time", stringResource(R.string.change_time)) { pickingTime = true }
             if (pickingTime) TimeDialog(time, { pickingTime = false }) {
                 draft.schedule = schedule.copy(times = listOf(it))
                 pickingTime = false
@@ -1208,10 +1221,10 @@ private fun ScheduleFields(draft: ScheduleDraft) {
     // Once begun, a schedule without an interval no longer depends on its start. A single date is next to "Once".
     val everyDay = schedule.repeat == Repeat.DAYS && draft.result.every == 1L
     if (schedule.repeat != Repeat.ONCE && schedule.repeat != Repeat.DATES && (schedule.start > LocalDate.now() || !everyDay && !schedule.picksDays)) {
-        DatePick(schedule.start, setStart) { text, open -> IconRow(R.drawable.ic_calendar, "Starting") { ValueText(text, open) } }
+        DatePick(schedule.start, setStart) { text, open -> IconRow(R.drawable.ic_calendar, stringResource(R.string.starting)) { ValueText(text, open) } }
     }
     if (schedule.repeat == Repeat.DATES) DatesField(draft.dates) { draft.dates = it }
-    else if (schedule.repeat != Repeat.ONCE) IconRow(R.drawable.ic_bell, "Notify at") {
+    else if (schedule.repeat != Repeat.ONCE) IconRow(R.drawable.ic_bell, stringResource(R.string.notify_at)) {
         Times(schedule.times) { draft.schedule = schedule.copy(times = it) }
     }
 }
@@ -1273,7 +1286,7 @@ fun EditThreadScreen(original: TaskThread, task: Task?, close: () -> Unit) {
         }
         ScheduleFields(draft)
         if (history.isNotEmpty()) {
-            HistoryLine(HISTORY, "History", Modifier.offset(x = (-8).dp)) // the triangle has 8 dp around it
+            HistoryLine(HISTORY, stringResource(R.string.history), Modifier.offset(x = (-8).dp)) // the triangle has 8 dp around it
             if (HISTORY !in folded) history.take(100).forEach {
                 StateText(it.state, it.note(it.date.format(dateYearFormat), history), Modifier.fillMaxWidth().clickable { viewing = it }.padding(vertical = 12.dp))
             }

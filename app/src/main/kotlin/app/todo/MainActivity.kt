@@ -1,6 +1,7 @@
 package app.todo
 
 import android.Manifest
+import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
@@ -34,16 +35,31 @@ sealed interface Screen {
     data class EditBlock(val block: Block, override val back: Screen) : Screen
 }
 
+private const val SETTINGS_ON_ALL = "settingsOnAll"
+
 class MainActivity : ComponentActivity() {
     private var screen by mutableStateOf<Screen>(Screen.Current)
     private var openedAt by mutableStateOf(LocalDateTime.now())
     private var notificationsOn by mutableStateOf(true)
     private val askPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { refresh(this) }
 
+    override fun attachBaseContext(base: Context) {
+        loadSettings(base)
+        super.attachBaseContext(base)
+        languageConfiguration()?.let(::applyOverrideConfiguration)
+    }
+
+    /** Changing the language there restarts the activity. */
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        (screen as? Screen.Settings)?.let { outState.putBoolean(SETTINGS_ON_ALL, it.back == Screen.All) }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        loadSettings(this)
+        if (savedInstanceState?.containsKey(SETTINGS_ON_ALL) == true)
+            screen = Screen.Settings(if (savedInstanceState.getBoolean(SETTINGS_ON_ALL)) Screen.All else Screen.Current)
         if (Build.VERSION.SDK_INT >= 33 && savedInstanceState == null) askPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         setContent {
             MaterialTheme(if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()) {

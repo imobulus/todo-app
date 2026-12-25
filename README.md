@@ -19,6 +19,10 @@ Android to-do list with blocks, repeating tasks and one sticky notification. Eve
 - New tasks in a block start with its schedule. When that changes, tasks that still match it follow; "All tasks" shows only where a task differs.
 - Tap a task or block for its actions. Hold a task and drag it onto a block, or above all blocks for none (its schedule stays). Hold a block's name to rearrange blocks.
 
+## Languages
+
+The texts are in `res/values*/strings.xml`. A new language needs such a file, and its code in `LANGUAGES` (Settings.kt) and `localeFilters` (build.gradle.kts).
+
 ## Build and install
 
     ./gradlew testDebugUnitTest assembleRelease

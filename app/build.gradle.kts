@@ -10,11 +10,13 @@ android {
         applicationId = "app.todo"
         minSdk = 26
         targetSdk = 36
-        versionCode = 39
-        versionName = "6.5"
+        versionCode = 40
+        versionName = "6.6"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildFeatures { compose = true }
+    // Those of res/values*. Without it, a phone in a language that only the libraries have would mix it with English.
+    androidResources { localeFilters += listOf("en", "de", "es", "fr", "it", "pl", "pt", "uk", "ru", "zh", "ja") }
     buildTypes {
         // A separate app, because the emulator tests uninstall what they tested.
         debug { applicationIdSuffix = ".debug" }
