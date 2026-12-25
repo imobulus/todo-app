@@ -201,6 +201,24 @@ class DbTest {
         assertEquals(listOf("25 09:00 ACTIVE"), slots(t.id))
     }
 
+    @Test fun newTimeForAPassedOneTimeThreadIsToday() {
+        val t = add(Repeat.ONCE)
+        db.generate(at("2026-01-05T09:00"))
+        db.setComment(listOf(db.tasksOf(t.id).single().id), "kept")
+        val now = at("2026-01-06T10:00")
+        db.save(t.copy(schedule = t.schedule.copy(times = twice)), now)
+        db.generate(now)
+        assertEquals(listOf("6 09:00 ACTIVE", "6 21:00 ACTIVE"), slots(t.id))
+        assertEquals("kept", db.tasksOf(t.id).last().comment)
+        assertEquals(1, db.items(now).count { it.due > now })
+        // Ticked tasks are not asked for again.
+        db.setState(listOf(db.tasksOf(t.id).last().id), State.DONE, now)
+        val next = at("2026-01-07T10:00")
+        db.save(db.threads().single().let { it.copy(schedule = it.schedule.copy(times = twice + LocalTime.of(22, 0))) }, next)
+        db.generate(next)
+        assertEquals(listOf("7 09:00 DONE", "7 21:00 ACTIVE", "7 22:00 ACTIVE"), slots(t.id))
+    }
+
     @Test fun oneTimeThreadWithTwoTimesGoesWhenBothAreFinished() {
         val t = add(Repeat.ONCE, times = twice)
         db.generate(at("2026-01-05T08:00"))

@@ -244,8 +244,14 @@ class Db(context: Context, name: String?) : SQLiteOpenHelper(context, name, null
     }
 
     /** Call [generate] afterwards. */
-    fun save(thread: TaskThread, now: LocalDateTime): Long = transaction {
-        val oldTimes = threads().find { it.id == thread.id }?.schedule?.times.orEmpty()
+    fun save(edited: TaskThread, now: LocalDateTime): Long = transaction {
+        val old = threads().find { it.id == edited.id }?.schedule
+        val oldTimes = old?.times.orEmpty()
+        val today = now.toLocalDate()
+        // New times for a one-time thread whose date has passed are meant for today. It moves there with all its tasks.
+        val moves = old != null && old.repeat == Repeat.ONCE && edited.schedule.repeat == Repeat.ONCE &&
+            old.start < today && edited.schedule.start in setOf(old.start, today) && edited.schedule.times != oldTimes
+        val thread = if (moves) edited.copy(schedule = edited.schedule.copy(start = today)) else edited
         val id = put("thread", thread.id, ContentValues().apply {
             put("name", thread.name)
             put("block_id", thread.blockId)
@@ -256,6 +262,7 @@ class Db(context: Context, name: String?) : SQLiteOpenHelper(context, name, null
             "UPDATE task SET name = ? WHERE thread_id = ? AND (state = 'ACTIVE' OR date = $NEWEST_DATE AND changed_at >= ?)",
             arrayOf<Any>(thread.name, id, "${dayStart(now)}"),
         )
+        if (moves) execSQL("UPDATE task SET date = ? WHERE thread_id = ?", arrayOf<Any>("$today", id))
         val removed = oldTimes - thread.schedule.times.toSet()
         val added = thread.schedule.times - oldTimes.toSet()
         for ((from, to) in removed.zip(added)) execSQL(
