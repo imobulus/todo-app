@@ -19,6 +19,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -782,24 +783,39 @@ private fun Modifier.sectionLine(): Modifier {
     }
 }
 
-/** [Task]s and [Deletion]s, latest first. */
-private fun loadHistory(db: Db, since: LocalDateTime? = null): List<Any> {
-    val deletions = db.deletions().filter { since == null || it.at >= since }
-    return (db.history(since).map { it.changedAt to it } + deletions.map { it.at to it }).sortedByDescending { it.first }.map { it.second }
+/** [Task]s and [Deletion]s by the day they were finished, latest first. Missed tasks are under the day they were for. */
+private fun loadHistory(db: Db, since: LocalDateTime? = null): Map<LocalDate, List<Any>> {
+    val tasks = db.history(since).map { (if (it.state == State.MISSED) maxOf(it.date.atTime(it.time), it.date.atTime(DAY_START)) else it.changedAt) to it }
+    val deletions = db.deletions().filter { since == null || it.at >= since }.map { it.at to it }
+    return (tasks + deletions).sortedByDescending { it.first }.groupBy({ dayStart(it.first).toLocalDate() }, { it.second })
 }
 
-/** An entry of [history], with its text starting at [start]. */
+/** The days of a history start at [start], their entries a bit further in. */
+private fun LazyListScope.historyItems(history: Map<LocalDate, List<Any>>, start: Dp, line: Boolean, onView: (Task) -> Unit) {
+    for ((day, entries) in history) {
+        item(key = "day $day") {
+            Text(
+                day.format(if (day.year == LocalDate.now().year) dateFormat else dateYearFormat),
+                (if (line) Modifier.sectionLine() else Modifier).fillMaxWidth().padding(start = start, top = 16.dp, bottom = 4.dp),
+                color = MaterialTheme.colorScheme.outline, style = MaterialTheme.typography.titleSmall,
+            )
+        }
+        items(entries) { HistoryRow(it, entries, if (line) Modifier.sectionLine() else Modifier, start + TASK_INDENT, onView) }
+    }
+}
+
+/** An entry of a [day] in the history, with its text starting at [start]. */
 @Composable
-private fun HistoryRow(entry: Any, history: List<Any>, modifier: Modifier, start: Dp, onView: (Task) -> Unit) {
+private fun HistoryRow(entry: Any, day: List<Any>, modifier: Modifier, start: Dp, onView: (Task) -> Unit) {
     val context = LocalContext.current
     val indent = Modifier.padding(start = start - 16.dp) // ListItem brings 16 dp of its own
     when (entry) {
         is Task -> ListItem(
-            supportingContent = { StateText(entry.state, entry.note(entry.date.format(dateYearFormat), history.filterIsInstance<Task>())) },
+            supportingContent = { StateText(entry.state, entry.note("", day.filterIsInstance<Task>())) },
             modifier = modifier.clickable { onView(entry) }.then(indent),
         ) { Text(entry.name) }
         is Deletion -> ListItem(
-            supportingContent = { IconText(R.drawable.ic_trash, "Deleted", entry.at.format(momentFormat)) },
+            supportingContent = { IconText(R.drawable.ic_trash, "Deleted", "") },
             trailingContent = {
                 GreyButton(R.drawable.ic_undo, "Restore ${entry.name}") {
                     Db.get(context).restore(entry)
@@ -823,7 +839,7 @@ fun HistoryScreen(close: () -> Unit) {
         },
     ) { padding ->
         LazyColumn(Modifier.fillMaxSize(), contentPadding = padding) {
-            items(history) { HistoryRow(it, history, Modifier, 16.dp) { task -> viewing = task } }
+            historyItems(history, 16.dp, line = false) { viewing = it }
         }
     }
     viewing?.let { TaskDialog(it) { viewing = null } }
@@ -906,7 +922,7 @@ fun AllScreen(cross: () -> Float, go: (Screen) -> Unit) {
                 }
             }
             if (PAST_TASKS !in folded) {
-                items(history) { HistoryRow(it, history, Modifier.sectionLine(), FOLD_WIDTH + TASK_INDENT) { task -> viewing = task } }
+                historyItems(history, FOLD_WIDTH, line = true) { viewing = it }
                 item(key = "full history") {
                     Text(
                         "Show full",
