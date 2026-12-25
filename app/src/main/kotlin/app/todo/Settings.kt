@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -102,7 +103,8 @@ fun SettingsScreen(close: () -> Unit) {
                 Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 16.dp, end = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(stringResource(R.string.language), Modifier.weight(1f))
+                Icon(painterResource(R.drawable.ic_language), null, tint = MaterialTheme.colorScheme.outline)
+                Text(stringResource(R.string.language), Modifier.weight(1f).padding(start = 12.dp))
                 val names = LANGUAGES.associateWith { tag -> Locale.forLanguageTag(tag).let { it.getDisplayLanguage(it).capitalized() } }
                 Dropdown(mapOf("" to stringResource(R.string.phone_language)) + names, language) {
                     prefs(context).edit { putString("language", it) }
