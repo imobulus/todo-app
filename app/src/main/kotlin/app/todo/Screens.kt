@@ -28,6 +28,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -199,7 +200,7 @@ fun CurrentScreen(cross: () -> Float, openedAt: LocalDateTime, notificationsOn: 
 
     @Composable
     fun ItemRow(item: Item, time: Boolean = false) = Box(
-        Modifier.dragRow(drag, item.thread?.let { Dragged(it.id, isBlock = false) }, item.task.name).fillMaxWidth().padding(horizontal = 8.dp),
+        Modifier.dragRow(drag, item.thread?.let { Dragged(it.id, isBlock = false, item.task.id) }, item.task.name).fillMaxWidth().padding(horizontal = 8.dp),
         contentAlignment = Alignment.CenterEnd,
     ) {
         val row = "task ${item.task.id}"
@@ -211,9 +212,9 @@ fun CurrentScreen(cross: () -> Float, openedAt: LocalDateTime, notificationsOn: 
             )
             Column(Modifier.weight(1f).showsActions { actions.show(row) }.padding(vertical = 8.dp)) {
                 TickText(item.task.name, item.done)
-                val note = listOf(if (time) "${item.time}" else "", item.task.comment).filter { it.isNotEmpty() }.joinToString("  ")
+                val note = listOf(if (time) "${item.task.time}" else "", item.task.comment).filter { it.isNotEmpty() }.joinToString("  ")
                 // The list of finished tasks also says how they ended.
-                if (item in finished) StateText(item.task.state, item.task.comment) else if (note.isNotEmpty()) SmallGreyText(note)
+                if (item in finished) StateText(item.task.state, item.task.note("", items.map { it.task })) else if (note.isNotEmpty()) SmallGreyText(note)
             }
         }
         RowEnd(options.find { it == setOf(item.task.id) }, actions.row == row) { GreyButton(R.drawable.ic_change, "Edit") { open(item) } }
@@ -366,11 +367,12 @@ private fun BlockTitle(
     subtitle()
 }
 
-/** Back on the left, checkmark on the right. */
+/** Back on the left, checkmark on the right, and a trash can between them if there is something to delete. */
 @Composable
-private fun DialogButtons(onBack: () -> Unit, onSave: () -> Unit) =
+private fun DialogButtons(onBack: () -> Unit, onSave: () -> Unit, onDelete: (() -> Unit)? = null) =
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
         IconButton(onBack) { Icon(painterResource(R.drawable.ic_back), "Back") }
+        if (onDelete != null) TrashButton("Delete", onDelete)
         SaveButton(enabled = true, onSave)
     }
 
@@ -460,8 +462,11 @@ private fun IconText(icon: Int, label: String, text: String, modifier: Modifier 
 @Composable
 private fun StateText(state: State, text: String, modifier: Modifier = Modifier) = IconText(state.icon, state.label(), text, modifier)
 
-/** The day of a task and its comment. */
-private fun Task.dayAndComment() = listOf(date.format(dateYearFormat), comment).filter { it.isNotEmpty() }.joinToString("  ")
+/** [day], the comment, and the time if [among] has another task of that name and day. */
+private fun Task.note(day: String, among: List<Task>): String {
+    val several = among.any { it.id != id && it.name == name && it.date == date }
+    return listOf(day, if (several) "$time" else "", comment).filter { it.isNotEmpty() }.joinToString("  ")
+}
 
 private fun Task.saveChanges(db: Db, state: State, comment: String) {
     if (state != this.state) db.setState(listOf(id), state, LocalDateTime.now())
@@ -499,7 +504,7 @@ private fun TaskDialog(task: Task, onClose: () -> Unit) {
     var comment by remember { mutableStateOf(task.comment) }
     AlertDialog(
         onDismissRequest = onClose,
-        title = { Text("${task.name}, ${task.date.format(dateFormat)}") },
+        title = { Text("${task.name}, ${task.date.format(dateFormat)} ${task.time}") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 TaskFields(task, hasThread, state, { state = it }, comment, { comment = it })
@@ -565,12 +570,12 @@ private fun TickText(text: String, done: Boolean, bold: Boolean = false) {
 /** One line of icons: when it notifies and on which days, leaving out what is the same in [block], then [finished] and the next date. */
 @Composable
 private fun ScheduleLine(schedule: Schedule, block: Schedule? = null, finished: Task? = null) {
-    val showTime = schedule.time != block?.time
+    val showTimes = schedule.times != block?.times
     val showDays = block == null || !schedule.sameDays(block, LocalDate.now())
-    if (showTime || showDays || finished != null) FlowRow(
+    if (showTimes || showDays || finished != null) FlowRow(
         Modifier.padding(top = 2.dp), Arrangement.spacedBy(14.dp), Arrangement.spacedBy(2.dp),
     ) {
-        if (showTime) IconText(R.drawable.ic_bell, "Notify from", "${schedule.time}")
+        if (showTimes) IconText(R.drawable.ic_bell, "Notify at", schedule.times.joinToString("  "))
         val n = schedule.every
         if (showDays) when (schedule.repeat) {
             Repeat.ONCE -> IconText(R.drawable.ic_calendar, "Once on", schedule.start.format(dateYearFormat))
@@ -599,7 +604,7 @@ fun AllScreen(cross: () -> Float, go: (Screen) -> Unit) {
     val db = Db.get(context)
     val blocks = remember(version) { db.blocks() }
     val threads = remember(version) { db.threads() }
-    val newest = remember(version) { db.newestByThread() }
+    val finished = remember(version) { db.finishedByThread() }
     val past = remember(version) { db.pastTasks() }
     val drag = remember { BlockDrag(db) { refresh(context) } }.apply { order = blocks.map { it.id } }
     var viewing by remember { mutableStateOf<Task?>(null) }
@@ -613,7 +618,7 @@ fun AllScreen(cross: () -> Float, go: (Screen) -> Unit) {
 
     @Composable
     fun ThreadRow(thread: TaskThread, block: Block? = null) = ListItem(
-        supportingContent = { ScheduleLine(thread.schedule, block?.schedule, newest[thread.id]?.takeIf { it.state != State.ACTIVE }) },
+        supportingContent = { ScheduleLine(thread.schedule, block?.schedule, finished[thread.id]) },
         colors = ListItemDefaults.colors(containerColor = Color.Transparent), // lets the drop highlight show
         modifier = Modifier.dragRow(drag, Dragged(thread.id, isBlock = false), thread.name).clickable { go(Screen.EditThread(thread, null, Screen.All)) },
     ) { Text(thread.name) }
@@ -656,7 +661,7 @@ fun AllScreen(cross: () -> Float, go: (Screen) -> Unit) {
             }
             items(past) { task ->
                 ListItem(
-                    supportingContent = { StateText(task.state, task.dayAndComment()) },
+                    supportingContent = { StateText(task.state, task.note(task.date.format(dateYearFormat), past)) },
                     modifier = Modifier.clickable { viewing = task },
                 ) { Text(task.name) }
             }
@@ -666,35 +671,60 @@ fun AllScreen(cross: () -> Float, go: (Screen) -> Unit) {
     viewing?.let { TaskDialog(it) { viewing = null } }
 }
 
+/** A grey icon with what it stands for next to it. */
 @Composable
-private fun PickerButton(icon: Int, label: String, text: String, onClick: () -> Unit) = OutlinedButton(onClick) {
-    Icon(painterResource(icon), label, Modifier.size(18.dp))
-    Text(text, Modifier.padding(start = 8.dp))
-}
+private fun IconRow(icon: Int, label: String, content: @Composable () -> Unit) =
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(painterResource(icon), label, tint = MaterialTheme.colorScheme.outline)
+        Spacer(Modifier.width(8.dp))
+        content()
+    }
+
+/** Plain text that opens something to change it. */
+@Composable
+private fun ValueText(text: String, onClick: () -> Unit) =
+    Text(text, Modifier.clip(MaterialTheme.shapes.small).clickable(onClick = onClick).padding(horizontal = 8.dp, vertical = 12.dp))
 
 @Composable
-private fun TimeButton(time: LocalTime, onPick: (LocalTime) -> Unit) {
-    var open by remember { mutableStateOf(false) }
-    PickerButton(R.drawable.ic_bell, "Notify from", "$time") { open = true }
-    if (open) {
-        val state = rememberTimePickerState(time.hour, time.minute, is24Hour = true)
-        AlertDialog(
-            onDismissRequest = { open = false },
-            text = { TimePicker(state) },
-            confirmButton = {
-                DialogButtons({ open = false }, {
-                    onPick(LocalTime.of(state.hour, state.minute))
-                    open = false
-                })
-            },
-        )
+private fun TimesRow(times: List<LocalTime>, onChange: (List<LocalTime>) -> Unit) {
+    var editing by remember { mutableStateOf<LocalTime?>(null) }
+    var adding by remember { mutableStateOf(false) }
+    IconRow(R.drawable.ic_bell, "Notify at") {
+        FlowRow(itemVerticalAlignment = Alignment.CenterVertically) {
+            times.forEach { ValueText("$it") { editing = it } }
+            GreyButton(R.drawable.ic_add, "Add time") { adding = true }
+        }
+    }
+    editing?.let { old ->
+        val delete = {
+            onChange(times - old)
+            editing = null
+        }
+        TimeDialog(old, { editing = null }, delete.takeIf { times.size > 1 }) {
+            onChange((times - old + it).distinct().sorted())
+            editing = null
+        }
+    }
+    if (adding) TimeDialog(times.last(), { adding = false }) {
+        onChange((times + it).distinct().sorted())
+        adding = false
     }
 }
 
 @Composable
-private fun DateButton(label: String, date: LocalDate, onPick: (LocalDate) -> Unit) {
+private fun TimeDialog(initial: LocalTime, onClose: () -> Unit, onDelete: (() -> Unit)? = null, onPick: (LocalTime) -> Unit) {
+    val state = rememberTimePickerState(initial.hour, initial.minute, is24Hour = true)
+    AlertDialog(
+        onDismissRequest = onClose,
+        text = { TimePicker(state) },
+        confirmButton = { DialogButtons(onClose, { onPick(LocalTime.of(state.hour, state.minute)) }, onDelete) },
+    )
+}
+
+@Composable
+private fun DateRow(label: String, date: LocalDate, onPick: (LocalDate) -> Unit) {
     var open by remember { mutableStateOf(false) }
-    PickerButton(R.drawable.ic_calendar, label, date.format(dateYearFormat)) { open = true }
+    IconRow(R.drawable.ic_calendar, label) { ValueText(date.format(dateYearFormat)) { open = true } }
     if (open) {
         // The picker works in UTC midnights.
         val state = rememberDatePickerState(date.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli())
@@ -735,7 +765,7 @@ private fun EditWindow(
     ) { padding ->
         Column(
             Modifier.padding(padding).imePadding().verticalScroll(rememberScrollState()).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             HintField(name, onName, "Name")
             content()
@@ -778,29 +808,41 @@ private class ScheduleDraft(initial: Schedule) {
 @Composable
 private fun ScheduleFields(draft: ScheduleDraft) {
     val schedule = draft.schedule
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        TimeButton(schedule.time) { draft.schedule = schedule.copy(time = it) }
-        DateButton(if (schedule.repeat == Repeat.ONCE) "On" else "Starting", schedule.start) { draft.schedule = schedule.copy(start = it) }
-    }
-    Icon(painterResource(R.drawable.ic_repeat), "Repeat", tint = MaterialTheme.colorScheme.outline)
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        val names = mapOf(
-            Repeat.ONCE to "Once", Repeat.DAYS to "Every N days", Repeat.WEEKDAYS to "Days of week", Repeat.MONTHS to "Every N months",
-        )
-        names.forEach { (r, label) -> FilterChip(schedule.repeat == r, { draft.schedule = schedule.copy(repeat = r) }, { Text(label) }) }
-    }
-    when (schedule.repeat) {
-        Repeat.ONCE -> {}
-        Repeat.WEEKDAYS -> FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            DayOfWeek.entries.forEach { d ->
-                FilterChip(draft.days shr d.ordinal and 1 == 1, { draft.days = draft.days xor (1 shl d.ordinal) }, { Text(d.short()) })
+    val names = mapOf(
+        Repeat.ONCE to "Once", Repeat.DAYS to "Every N days", Repeat.WEEKDAYS to "Days of week", Repeat.MONTHS to "Every N months",
+    )
+    var choosing by remember { mutableStateOf(false) }
+
+    TimesRow(schedule.times) { draft.schedule = schedule.copy(times = it) }
+    DateRow(if (schedule.repeat == Repeat.ONCE) "On" else "Starting", schedule.start) { draft.schedule = schedule.copy(start = it) }
+    IconRow(R.drawable.ic_repeat, "Repeat") {
+        Box {
+            Row(
+                Modifier.clip(MaterialTheme.shapes.small).clickable { choosing = true }.padding(horizontal = 8.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(names.getValue(schedule.repeat))
+                Icon(painterResource(R.drawable.ic_dropdown), "Choose", tint = MaterialTheme.colorScheme.outline)
+            }
+            DropdownMenu(choosing, { choosing = false }) {
+                names.forEach { (repeat, name) ->
+                    DropdownMenuItem({ Text(name) }, {
+                        draft.schedule = schedule.copy(repeat = repeat)
+                        choosing = false
+                    })
+                }
             }
         }
-        else -> OutlinedTextField(
-            draft.number, { draft.number = it.filter(Char::isDigit).take(3) }, singleLine = true,
-            label = { Text(if (schedule.repeat == Repeat.DAYS) "Every how many days" else "Every how many months") },
+        if (schedule.repeat == Repeat.DAYS || schedule.repeat == Repeat.MONTHS) OutlinedTextField(
+            draft.number, { draft.number = it.filter(Char::isDigit).take(3) },
+            Modifier.padding(start = 8.dp).width(80.dp).semantics { contentDescription = "N" }, singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
         )
+    }
+    if (schedule.repeat == Repeat.WEEKDAYS) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        DayOfWeek.entries.forEach { d ->
+            FilterChip(draft.days shr d.ordinal and 1 == 1, { draft.days = draft.days xor (1 shl d.ordinal) }, { Text(d.short()) })
+        }
     }
 }
 
@@ -852,7 +894,7 @@ fun EditThreadScreen(original: TaskThread, task: Task?, close: () -> Unit) {
         close,
     ) {
         if (task != null) {
-            Text(task.date.format(dateFormat), style = MaterialTheme.typography.titleMedium)
+            Text("${task.date.format(dateFormat)} ${task.time}", style = MaterialTheme.typography.titleMedium)
             TaskFields(task, hasThread = true, state, { state = it }, comment, { comment = it })
             HorizontalDivider()
         }
@@ -860,7 +902,7 @@ fun EditThreadScreen(original: TaskThread, task: Task?, close: () -> Unit) {
         if (history.isNotEmpty()) {
             Icon(painterResource(R.drawable.ic_history), "History", tint = MaterialTheme.colorScheme.outline)
             history.take(100).forEach {
-                StateText(it.state, it.dayAndComment(), Modifier.fillMaxWidth().clickable { viewing = it }.padding(vertical = 12.dp))
+                StateText(it.state, it.note(it.date.format(dateYearFormat), history), Modifier.fillMaxWidth().clickable { viewing = it }.padding(vertical = 12.dp))
             }
         }
     }

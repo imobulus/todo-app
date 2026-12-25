@@ -4,10 +4,10 @@ Android to-do list with blocks, repeating tasks and one sticky notification. Eve
 
 ## Model
 
-- A **thread** is a schedule (once, every N days, weekdays, every N months). It generates tasks.
-- A **task** is one thing to do on one day: active, done, skipped or missed, with a comment. Finished tasks are the history.
-- A task appears at 04:00 on its day, or at its notify time if that is earlier. If the thread's previous task is still active, it becomes missed.
-- A task belongs to its thread while it is active and on the day it is finished. After that it cannot become active again.
+- A **thread** is a schedule (once, every N days, weekdays, every N months) with one or more times. On each of its days it generates one task per time.
+- A **task** is one thing to do from one time on: active, done, skipped or missed, with a comment. Finished tasks are the history.
+- A day's tasks are generated at 04:00, or at the first time if that is earlier. An active task becomes missed when the next one of its thread becomes due.
+- A task belongs to its thread while it is active and on the day it is finished, but no longer than until the next one is due. After that it cannot become active again.
 - One-time tasks have a thread too. It is removed the day after the task is finished.
 
 ## Screens

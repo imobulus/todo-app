@@ -12,7 +12,7 @@ class ScheduleTest {
     private fun d(s: String) = LocalDate.parse(s)
     private fun at(s: String) = LocalDateTime.parse(s)
     private fun task(start: String, repeat: Repeat, every: Int = 1) =
-        Schedule(time = evening, start = d(start), repeat = repeat, every = every)
+        Schedule(times = listOf(evening), start = d(start), repeat = repeat, every = every)
 
     @Test fun singleTaskNeverExpires() {
         val t = task("2026-01-10", Repeat.ONCE)
@@ -30,7 +30,7 @@ class ScheduleTest {
 
     @Test fun timeBeforeDayStartAppearsAtThatTime() {
         val t = task("2026-01-10", Repeat.DAYS)
-        assertEquals(d("2026-01-11"), t.copy(time = LocalTime.of(2, 0)).current(at("2026-01-11T02:00")))
+        assertEquals(d("2026-01-11"), t.copy(times = listOf(LocalTime.of(2, 0), evening)).current(at("2026-01-11T02:00")))
     }
 
     @Test fun dayRunsFromFourToFour() {
@@ -41,10 +41,10 @@ class ScheduleTest {
     @Test fun threadsFollowTheirBlockWhereTheyMatchIt() {
         val today = d("2026-01-20")
         val old = task("2026-01-10", Repeat.DAYS)
-        val new = Schedule(LocalTime.of(8, 0), d("2026-01-01"), Repeat.WEEKDAYS, 0b11)
+        val new = Schedule(listOf(LocalTime.of(8, 0), evening), d("2026-01-01"), Repeat.WEEKDAYS, 0b11)
         assertEquals(new, old.copy(start = d("2026-01-15")).follow(old, new, today))
-        assertEquals(old.copy(repeat = Repeat.DAYS, every = 3, time = new.time), old.copy(every = 3).follow(old, new, today))
-        assertEquals(new.copy(time = LocalTime.NOON), old.copy(time = LocalTime.NOON).follow(old, new, today))
+        assertEquals(old.copy(repeat = Repeat.DAYS, every = 3, times = new.times), old.copy(every = 3).follow(old, new, today))
+        assertEquals(new.copy(times = listOf(LocalTime.NOON)), old.copy(times = listOf(LocalTime.NOON)).follow(old, new, today))
         assertEquals(false, old.sameDays(old.copy(start = d("2026-02-01")), today))
         assertEquals(today, task("2026-01-10", Repeat.ONCE).forNewThread(today).start)
     }

@@ -18,25 +18,37 @@ class DbTest {
     private val db = Db(context, null)
     private fun d(s: String) = LocalDate.parse(s)
     private fun at(s: String) = LocalDateTime.parse(s)
-    private fun add(repeat: Repeat, start: String = "2026-01-05", every: Int = 1): TaskThread {
-        db.save(TaskThread(name = "t", schedule = Schedule(LocalTime.of(9, 0), d(start), repeat, every)), at("2026-01-05T08:00"))
+    private val nine = listOf(LocalTime.of(9, 0))
+    private fun add(repeat: Repeat, start: String = "2026-01-05", every: Int = 1, times: List<LocalTime> = nine): TaskThread {
+        db.save(TaskThread(name = "t", schedule = Schedule(times, d(start), repeat, every)), at("2026-01-05T08:00"))
         return db.threads().last()
     }
     private fun addBlock(name: String): Block {
-        db.save(Block(name = name, schedule = Schedule(LocalTime.of(9, 0), d("2026-01-05"), Repeat.DAYS)), at("2026-01-05T08:00"))
+        db.save(Block(name = name, schedule = Schedule(nine, d("2026-01-05"), Repeat.DAYS)), at("2026-01-05T08:00"))
         return db.blocks().last()
     }
     private fun states(threadId: Long) = db.tasksOf(threadId).map { "${it.date} ${it.state}" }
 
-    @Test fun replacedTaskBecomesMissedAndDoneOneDoesNot() {
+    @Test fun activeTaskIsMissedWhenTheNextOneBecomesDue() {
         val t = add(Repeat.DAYS)
         db.generate(at("2026-01-05T08:00"))
         db.generate(at("2026-01-05T23:00")) // nothing new on the same day
         assertEquals(listOf("2026-01-05 ACTIVE"), states(t.id))
-        db.generate(at("2026-01-06T04:00"))
+        db.generate(at("2026-01-06T08:59"))
+        assertEquals(listOf("2026-01-06 ACTIVE", "2026-01-05 ACTIVE"), states(t.id))
+        db.generate(at("2026-01-06T09:00"))
         db.setState(listOf(db.tasksOf(t.id).first().id), State.DONE, at("2026-01-06T10:00"))
-        db.generate(at("2026-01-07T04:00"))
+        db.generate(at("2026-01-07T09:00"))
         assertEquals(listOf("2026-01-07 ACTIVE", "2026-01-06 DONE", "2026-01-05 MISSED"), states(t.id))
+    }
+
+    @Test fun tickingTheNextTaskEarlyDoesNotSaveTheOldOne() {
+        val t = add(Repeat.DAYS)
+        db.generate(at("2026-01-05T08:00"))
+        db.generate(at("2026-01-06T04:00"))
+        db.setState(listOf(db.tasksOf(t.id).first().id), State.DONE, at("2026-01-06T05:00"))
+        db.generate(at("2026-01-06T09:00"))
+        assertEquals(listOf("2026-01-06 DONE", "2026-01-05 MISSED"), states(t.id))
     }
 
     @Test fun weeklyTaskStaysActiveWithItsThreadUntilReplaced() {
@@ -44,7 +56,7 @@ class DbTest {
         db.generate(at("2026-01-05T08:00"))
         db.generate(at("2026-01-09T08:00"))
         assertNotNull(db.items(at("2026-01-09T08:00")).single().thread)
-        db.generate(at("2026-01-12T08:00"))
+        db.generate(at("2026-01-12T09:00"))
         assertEquals(listOf("2026-01-12 ACTIVE", "2026-01-05 MISSED"), states(t.id))
     }
 
@@ -59,8 +71,8 @@ class DbTest {
     @Test fun missedTaskHasNoThread() {
         add(Repeat.DAYS)
         db.generate(at("2026-01-05T08:00"))
-        db.generate(at("2026-01-06T08:00"))
-        val missed = db.items(at("2026-01-06T08:00")).single { it.task.state == State.MISSED }
+        db.generate(at("2026-01-06T09:00"))
+        val missed = db.items(at("2026-01-06T09:00")).single { it.task.state == State.MISSED }
         assertNull(missed.thread)
     }
 
@@ -103,7 +115,7 @@ class DbTest {
     @Test fun renamingChangesTodaysTaskOnly() {
         val t = add(Repeat.DAYS)
         db.generate(at("2026-01-05T08:00"))
-        db.generate(at("2026-01-06T08:00"))
+        db.generate(at("2026-01-06T09:00"))
         db.save(t.copy(name = "new"), at("2026-01-06T09:00"))
         assertEquals(listOf("new", "t"), db.tasksOf(t.id).map { it.name })
     }
@@ -111,10 +123,10 @@ class DbTest {
     @Test fun deletingThreadKeepsItsPastTasks() {
         val t = add(Repeat.DAYS)
         db.generate(at("2026-01-05T08:00"))
-        db.generate(at("2026-01-06T08:00"))
+        db.generate(at("2026-01-06T09:00"))
         db.deleteThread(t.id)
         assertEquals(listOf(State.MISSED), db.pastTasks().map { it.state })
-        assertEquals(emptyList<Item>(), db.items(at("2026-01-06T08:00")).filter { !it.done })
+        assertEquals(emptyList<Item>(), db.items(at("2026-01-06T09:00")).filter { !it.done })
     }
 
     @Test fun recoversFromClockSetAhead() {
@@ -122,6 +134,74 @@ class DbTest {
         db.generate(at("2030-01-01T08:00"))
         db.generate(at("2026-01-05T08:00"))
         assertEquals(listOf("2026-01-05 ACTIVE"), states(t.id))
+    }
+
+    private val twice = listOf(LocalTime.of(9, 0), LocalTime.of(21, 0))
+    private fun slots(threadId: Long) = db.tasksOf(threadId).reversed().map { "${it.date.dayOfMonth} ${it.time} ${it.state}" }
+
+    @Test fun severalTimesGiveSeveralTasksThatReplaceEachOther() {
+        val t = add(Repeat.DAYS, times = twice)
+        db.generate(at("2026-01-05T08:00"))
+        assertEquals(listOf("5 09:00 ACTIVE", "5 21:00 ACTIVE"), slots(t.id))
+        db.generate(at("2026-01-05T20:59"))
+        assertEquals(listOf("5 09:00 ACTIVE", "5 21:00 ACTIVE"), slots(t.id))
+        db.generate(at("2026-01-05T21:00"))
+        assertEquals(listOf("5 09:00 MISSED", "5 21:00 ACTIVE"), slots(t.id))
+        assertEquals(listOf(false, true), db.items(at("2026-01-05T21:00")).map { it.thread != null })
+        db.generate(at("2026-01-06T04:00"))
+        assertEquals(listOf("5 09:00 MISSED", "5 21:00 ACTIVE", "6 09:00 ACTIVE", "6 21:00 ACTIVE"), slots(t.id))
+        db.generate(at("2026-01-06T09:00"))
+        assertEquals(listOf("5 09:00 MISSED", "5 21:00 MISSED", "6 09:00 ACTIVE", "6 21:00 ACTIVE"), slots(t.id))
+    }
+
+    @Test fun doneTaskIsNotMissedAndCanBeReopenedUntilReplaced() {
+        val t = add(Repeat.DAYS, times = twice)
+        db.generate(at("2026-01-05T08:00"))
+        db.setState(listOf(db.tasksOf(t.id).last().id), State.DONE, at("2026-01-05T09:30"))
+        assertEquals(2, db.items(at("2026-01-05T20:00")).count { it.thread != null })
+        assertEquals(emptyMap<Long, Task>(), db.finishedByThread())
+        db.generate(at("2026-01-05T22:00"))
+        assertEquals(listOf("5 09:00 DONE", "5 21:00 ACTIVE"), slots(t.id))
+        assertEquals(1, db.items(at("2026-01-05T22:00")).count { it.thread != null })
+        db.setState(listOf(db.tasksOf(t.id).first().id), State.DONE, at("2026-01-05T22:00"))
+        assertEquals(LocalTime.of(21, 0), db.finishedByThread()[t.id]?.time)
+    }
+
+    @Test fun newThreadHasNotMissedEarlierTimes() {
+        val t = add(Repeat.DAYS, times = twice)
+        db.generate(at("2026-01-05T22:00"))
+        assertEquals(listOf("5 21:00 ACTIVE"), slots(t.id))
+        db.generate(at("2026-01-06T22:00")) // the phone was off all day: here the morning was missed
+        assertEquals(listOf("5 21:00 MISSED", "6 09:00 MISSED", "6 21:00 ACTIVE"), slots(t.id))
+    }
+
+    @Test fun editingTimesUpdatesTodaysTasks() {
+        val t = add(Repeat.DAYS, times = twice)
+        val now = at("2026-01-05T10:00")
+        fun set(vararg hours: Int) {
+            db.save(t.copy(schedule = t.schedule.copy(times = hours.map { LocalTime.of(it, 0) })), now)
+            db.generate(now)
+        }
+        db.generate(now)
+        db.setState(listOf(db.tasksOf(t.id).last().id), State.DONE, now)
+        set(8, 21) // moves the done task instead of asking for it again
+        assertEquals(listOf("5 08:00 DONE", "5 21:00 ACTIVE"), slots(t.id))
+        set(8, 15, 21)
+        assertEquals(listOf("5 08:00 DONE", "5 15:00 ACTIVE", "5 21:00 ACTIVE"), slots(t.id))
+        set(8, 15)
+        assertEquals(listOf("5 08:00 DONE", "5 15:00 ACTIVE"), slots(t.id))
+    }
+
+    @Test fun oneTimeThreadWithTwoTimesGoesWhenBothAreFinished() {
+        val t = add(Repeat.ONCE, times = twice)
+        db.generate(at("2026-01-05T08:00"))
+        db.setState(listOf(db.tasksOf(t.id).last().id), State.DONE, at("2026-01-05T09:30"))
+        db.generate(at("2026-01-07T08:00"))
+        assertEquals(listOf("5 09:00 DONE", "5 21:00 ACTIVE"), slots(t.id))
+        db.setState(listOf(db.tasksOf(t.id).first().id), State.DONE, at("2026-01-07T09:00"))
+        db.generate(at("2026-01-08T08:00"))
+        assertEquals(emptyList<TaskThread>(), db.threads())
+        assertEquals(2, db.pastTasks().size)
     }
 
     @Test fun blocksOnlyGroup() {
@@ -139,11 +219,11 @@ class DbTest {
         val same = add(Repeat.DAYS).also { db.setBlock(it.id, block.id) }
         val other = add(Repeat.DAYS, every = 5).also { db.setBlock(it.id, block.id) }
         val outside = add(Repeat.DAYS)
-        val new = block.schedule.copy(time = LocalTime.of(21, 0), repeat = Repeat.WEEKDAYS, every = 0b1)
+        val new = block.schedule.copy(times = listOf(LocalTime.of(21, 0)), repeat = Repeat.WEEKDAYS, every = 0b1)
         db.save(block.copy(name = "c", schedule = new), now)
         val threads = db.threads().associate { it.id to it.schedule }
         assertEquals(new, threads[same.id])
-        assertEquals(other.schedule.copy(time = LocalTime.of(21, 0)), threads[other.id])
+        assertEquals(other.schedule.copy(times = listOf(LocalTime.of(21, 0))), threads[other.id])
         assertEquals(outside.schedule, threads[outside.id])
         assertEquals(listOf("c"), db.blocks().map { it.name })
     }
@@ -180,10 +260,10 @@ class DbTest {
             it.version = 3
         }
         Db(context, "old.db").use { upgraded ->
-            assertEquals(listOf(3L to LocalTime.of(21, 0), null to LocalTime.of(10, 0)), upgraded.threads().map { it.blockId to it.schedule.time })
+            assertEquals(listOf(3L to LocalTime.of(21, 0), null to LocalTime.of(10, 0)), upgraded.threads().map { it.blockId to it.schedule.times.single() })
             assertEquals(listOf("Morning" to Repeat.ONCE, "Evening" to Repeat.DAYS), upgraded.blocks().map { it.name to it.schedule.repeat })
             assertEquals(upgraded.threads().first().schedule, upgraded.blocks().last().schedule)
-            assertEquals("ok", upgraded.tasksOf(7).single().comment)
+            assertEquals("ok 21:00", upgraded.tasksOf(7).single().let { "${it.comment} ${it.time}" })
             upgraded.deleteThread(7) // foreign keys must be back on
             assertEquals(1, upgraded.pastTasks().size)
         }
@@ -210,7 +290,7 @@ class DbTest {
             }
             Db(context, "old.db").use { upgraded ->
                 upgraded.generate(at("2026-01-06T08:00"))
-                assertEquals(1L to LocalTime.of(21, 0), upgraded.threads().single().let { it.blockId to it.schedule.time })
+                assertEquals(1L to LocalTime.of(21, 0), upgraded.threads().single().let { it.blockId to it.schedule.times.single() })
                 val (new, past) = upgraded.tasksOf(7)
                 assertEquals("Floss 2026-01-06 ACTIVE", "${new.name} ${new.date} ${new.state}")
                 assertEquals("Floss 2026-01-05 SKIPPED ill 2026-01-05T12:00", "${past.name} ${past.date} ${past.state} ${past.comment} ${past.changedAt}")

@@ -34,8 +34,8 @@ fun refresh(context: Context) {
     val db = Db.get(context)
     db.generate(now)
     version++
-    val active = db.items(now).filter { !it.done }
-    val due = active.filter { it.due <= now }.sortedBy { it.due }
+    val items = db.items(now)
+    val due = items.filter { !it.done && it.due <= now }.sortedBy { it.due }
 
     // A snooze longer than possible means the clock was set back; ignore it.
     val snoozeUntil = prefs.getLong("snoozeUntil", 0).takeIf { it <= nowMs + SNOOZE_MINUTES * 60_000 } ?: 0
@@ -48,9 +48,9 @@ fun refresh(context: Context) {
 
     val nextAppearances = db.threads().mapNotNull { thread ->
         val schedule = thread.schedule
-        schedule.nextAfter(schedule.current(now) ?: schedule.start.minusDays(1))?.let { appearsAt(it, schedule.time) }
+        schedule.nextAfter(schedule.current(now) ?: schedule.start.minusDays(1))?.let { appearsAt(it, schedule.times.first()) }
     }
-    val wakeAt = (active.map { it.due } + nextAppearances).map { it.millis() }.plus(snoozeUntil).filter { it > nowMs }.minOrNull()
+    val wakeAt = (items.map { it.due } + nextAppearances).map { it.millis() }.plus(snoozeUntil).filter { it > nowMs }.minOrNull()
     val alarms = context.getSystemService(AlarmManager::class.java)
     val wake = broadcast(context, "app.todo.WAKE")
     when {

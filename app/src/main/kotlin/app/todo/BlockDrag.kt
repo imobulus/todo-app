@@ -43,7 +43,8 @@ import androidx.compose.ui.unit.round
 /** The place for tasks without a block; real block ids start at 1. */
 const val NO_BLOCK = 0L
 
-data class Dragged(val id: Long, val isBlock: Boolean)
+/** [row] tells apart several tasks of one thread. */
+data class Dragged(val id: Long, val isBlock: Boolean, val row: Long = 0)
 
 /** Hold a task and drag it onto a block, or hold a block's name and drag it to another place. Positions are in root coordinates. */
 class BlockDrag(private val db: Db, private val onChange: () -> Unit) {

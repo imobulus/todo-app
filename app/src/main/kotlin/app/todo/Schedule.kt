@@ -9,8 +9,8 @@ enum class Repeat { ONCE, DAYS, WEEKDAYS, MONTHS }
 
 /** [every] is the interval for DAYS and MONTHS; for WEEKDAYS it is a bit mask with Monday as bit 0. */
 data class Schedule(
-    /** From when the tasks count in the notification. */
-    val time: LocalTime,
+    /** Each day gets one task per time, which counts in the notification from then on. Sorted, never empty. */
+    val times: List<LocalTime>,
     val start: LocalDate,
     val repeat: Repeat = Repeat.ONCE,
     val every: Int = 1,
@@ -23,7 +23,7 @@ data class Block(val id: Long = 0, val name: String, val schedule: Schedule)
 data class TaskThread(val id: Long = 0, val name: String, val blockId: Long? = null, val schedule: Schedule)
 
 /** Once, right away. */
-fun onceAt(now: LocalDateTime) = Schedule(now.toLocalTime().withSecond(0).withNano(0), now.toLocalDate())
+fun onceAt(now: LocalDateTime) = Schedule(listOf(now.toLocalTime().withSecond(0).withNano(0)), now.toLocalDate())
 
 /** What a new thread takes over from its block. A one-time date that has passed becomes [today]. */
 fun Schedule.forNewThread(today: LocalDate) = if (repeat == Repeat.ONCE) copy(start = maxOf(start, today)) else this
@@ -38,10 +38,10 @@ fun Schedule.sameDays(other: Schedule, today: LocalDate): Boolean {
 /** This schedule after its block's changed from [old] to [new]: whatever was the same as in the block follows. */
 fun Schedule.follow(old: Schedule, new: Schedule, today: LocalDate): Schedule {
     val days = if (sameDays(old, today)) new.forNewThread(today) else this
-    return days.copy(time = if (time == old.time) new.time else time)
+    return days.copy(times = if (times == old.times) new.times else times)
 }
 
-/** An occurrence shows up at this hour of its day, so an evening task can still be ticked after midnight. */
+/** Days run from this hour, so an evening task ticked after midnight still counts for the evening. */
 val DAY_START: LocalTime = LocalTime.of(4, 0)
 
 /** When the day that [now] belongs to began. */
@@ -84,5 +84,5 @@ private fun Schedule.onWeekday(date: LocalDate) = every shr (date.dayOfWeek.valu
 /** The occurrence that is current at [now]: the newest one that has appeared. It expires when the next one appears. */
 fun Schedule.current(now: LocalDateTime): LocalDate? {
     val today = lastOn(now.toLocalDate()) ?: return null
-    return if (appearsAt(today, time) <= now) today else lastOn(today.minusDays(1))
+    return if (appearsAt(today, times.first()) <= now) today else lastOn(today.minusDays(1))
 }
