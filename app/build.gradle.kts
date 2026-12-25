@@ -11,7 +11,7 @@ android {
         minSdk = 26
         targetSdk = 36
         versionCode = 43
-        versionName = "6.7.2"
+        versionName = providers.gradleProperty("releaseName").getOrElse("6.7.2") // ./release sets it
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildFeatures { compose = true }

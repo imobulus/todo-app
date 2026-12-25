@@ -29,6 +29,10 @@ The texts are in `res/values*/strings.xml`. A new language needs such a file, an
     ./gradlew testDebugUnitTest assembleRelease
     adb install -r app/build/outputs/apk/release/app-release.apk
 
+Publish `main` as a GitHub release (needs `brew install gh && gh auth login` once). It asks for the version; one like `6.8-beta1` becomes a pre-release:
+
+    ./release
+
 Database tests, on a running emulator or phone (they use a separate app, `app.todo.debug`):
 
     ./gradlew connectedDebugAndroidTest

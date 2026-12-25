@@ -1,0 +1,38 @@
+#!/bin/sh
+# Tests and builds main, then tags it, pushes the tag and publishes the APK as a GitHub release.
+# A version with a dash, such as 6.8-beta1, becomes a pre-release.
+set -e
+cd "$(dirname "$0")"
+fail() { echo "$*" >&2; exit 1; }
+
+gh auth status >/dev/null 2>&1 || fail "Set up the GitHub command line first: brew install gh && gh auth login"
+[ "$(git branch --show-current)" = main ] || fail "Not on main: git switch main"
+[ -z "$(git status --porcelain)" ] || fail "There are uncommitted changes, see git status"
+git fetch --quiet --tags origin main
+[ "$(git rev-parse HEAD)" = "$(git rev-parse FETCH_HEAD)" ] || fail "main and origin/main differ: push or pull first"
+
+tagged() { git rev-parse -q --verify "refs/tags/v$1" >/dev/null; }
+default=$(sed -n 's/.*releaseName.*"\(.*\)".*/\1/p' app/build.gradle.kts)
+[ -n "$default" ] || fail "No version found in app/build.gradle.kts"
+while tagged "$default"; do default=$(echo "$default" | awk -F. -v OFS=. '{ $NF++; print }'); done
+
+# The last normal release, so that a tried pre-release can become one.
+last=$(git describe --tags --abbrev=0 --exclude '*-*' 2>/dev/null || true)
+notes=$(git log --no-merges --format='- %s' ${last:+"$last.."}HEAD)
+[ -n "$notes" ] || fail "Nothing new since $last"
+printf 'New since %s:\n%s\n\nVersion [%s]: ' "${last:-the beginning}" "$notes" "$default"
+read -r version
+version=${version:-$default}
+version=${version#v}
+echo "$version" | grep -Eq '^[0-9]+(\.[0-9]+)*(-[A-Za-z0-9.]+)?$' || fail "Not a version: $version"
+! tagged "$version" || fail "v$version exists already"
+
+./gradlew -q testDebugUnitTest assembleRelease -PreleaseName="$version"
+apk=app/build/outputs/todo-$version.apk
+cp app/build/outputs/apk/release/app-release.apk "$apk"
+
+git tag "v$version"
+git push --quiet origin "v$version" || { git tag -d "v$version"; fail "Could not push the tag, nothing was released"; }
+case $version in *-*) pre=--prerelease ;; *) pre= ;; esac
+gh release create "v$version" "$apk" --verify-tag --title "$version" --notes "$notes" $pre ||
+    fail "The tag is pushed but the release failed. Create it on GitHub from v$version with $apk"
