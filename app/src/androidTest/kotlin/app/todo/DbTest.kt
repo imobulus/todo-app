@@ -213,6 +213,32 @@ class DbTest {
         assertEquals(1, db.items(now).count { it.due > now })
     }
 
+    @Test fun severalDates() {
+        val seven = listOf(LocalTime.of(7, 0))
+        val t = TaskThread(name = "t", schedule = onDates(mapOf(d("2026-01-05") to twice, d("2026-01-08") to seven)))
+        val id = db.save(t, at("2026-01-05T08:00"))
+        assertEquals(t.schedule, db.threads().single().schedule)
+        db.generate(at("2026-01-05T08:00"))
+        assertEquals(listOf("5 09:00 ACTIVE", "5 21:00 ACTIVE"), slots(id))
+
+        // Changing a time moves its task, changing another date touches nothing here.
+        val edited = onDates(mapOf(d("2026-01-05") to listOf(LocalTime.of(10, 0), LocalTime.of(21, 0)), d("2026-01-09") to seven))
+        db.setState(listOf(db.tasksOf(id).last().id), State.DONE, at("2026-01-05T08:30"))
+        db.save(t.copy(id = id, schedule = edited), at("2026-01-05T08:30"))
+        db.generate(at("2026-01-05T08:30"))
+        assertEquals(listOf("5 10:00 DONE", "5 21:00 ACTIVE"), slots(id))
+
+        db.setState(listOf(db.tasksOf(id).first().id), State.DONE, at("2026-01-05T22:00"))
+        db.generate(at("2026-01-07T12:00")) // nothing today, but the thread still has a date to come
+        assertEquals(1, db.threads().size)
+        db.generate(at("2026-01-09T04:00"))
+        assertEquals("9 07:00 ACTIVE", slots(id).last())
+        db.setState(listOf(db.tasksOf(id).first().id), State.DONE, at("2026-01-09T08:00"))
+        db.generate(at("2026-01-10T08:00"))
+        assertEquals(emptyList<TaskThread>(), db.threads())
+        assertEquals(3, db.pastTasks().size)
+    }
+
     @Test fun upgradesOneTimeThreadsWithSeveralTimes() {
         val open = add(Repeat.ONCE, times = twice)
         val ticked = add(Repeat.ONCE, times = twice)

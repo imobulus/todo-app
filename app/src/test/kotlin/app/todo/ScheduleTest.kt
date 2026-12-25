@@ -65,6 +65,17 @@ class ScheduleTest {
         assertEquals(d("2026-01-09"), t.lastOn(d("2026-01-11")))
     }
 
+    @Test fun severalDatesHaveTheirOwnTimes() {
+        val t = onDates(mapOf(d("2026-01-10") to listOf(LocalTime.of(2, 0), evening), d("2026-01-13") to listOf(evening)))
+        assertNull(t.current(at("2026-01-10T01:59")))
+        assertEquals(d("2026-01-10"), t.current(at("2026-01-10T02:00")))
+        assertEquals(d("2026-01-10"), t.current(at("2026-01-13T03:59")))
+        assertEquals(d("2026-01-13"), t.current(at("2026-01-13T04:00")))
+        assertEquals(d("2026-01-13"), t.nextAfter(d("2026-01-10")))
+        assertNull(t.nextAfter(d("2026-01-13")))
+        assertEquals(false, t.sameDays(onDates(t.dates - d("2026-01-13")), d("2026-01-01")))
+    }
+
     @Test fun daysOfMonthFromBothEnds() {
         val t = task("2026-01-10", Repeat.MONTHDAYS, 1L or (1L shl LAST_DAY_BIT) or (1L shl LAST_DAY_BIT + 2)) // 1st, last and third last
         val days = generateSequence(t.nextAfter(d("2026-01-01"))) { t.nextAfter(it) }.take(7).map { "$it".drop(5) }.toList()

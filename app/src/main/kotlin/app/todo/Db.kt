@@ -138,7 +138,12 @@ class Db(context: Context, name: String?) : SQLiteOpenHelper(context, name, null
     }
 
     private fun readSchedule(c: Cursor, i: Int) =
-        Schedule(c.getString(i).split(",").map(LocalTime::parse), LocalDate.parse(c.getString(i + 1)), Repeat.valueOf(c.getString(i + 2)), c.getLong(i + 3))
+        if (c.getString(i + 2) == Repeat.DATES.name) onDates(
+            c.getString(i).split(",").map(LocalDateTime::parse).groupBy({ it.toLocalDate() }, { it.toLocalTime() }),
+        ) else Schedule(
+            c.getString(i).split(",").map(LocalTime::parse), LocalDate.parse(c.getString(i + 1)),
+            Repeat.valueOf(c.getString(i + 2)), c.getLong(i + 3),
+        )
 
     fun threads() = query("SELECT id, name, block_id, time, start, repeat, every FROM thread ORDER BY id") {
         TaskThread(it.getLong(0), it.getString(1), if (it.isNull(2)) null else it.getLong(2), readSchedule(it, 3))
@@ -188,22 +193,23 @@ class Db(context: Context, name: String?) : SQLiteOpenHelper(context, name, null
         for (thread in threads()) {
             val schedule = thread.schedule
             val date = schedule.current(now) ?: continue
+            val times = schedule.timesOn(date)
             val once = schedule.repeat == Repeat.ONCE
             // A later task can exist after the schedule was edited; do not go back behind it.
             if (!once && exists("SELECT 1 FROM task WHERE thread_id = ? AND date > ?", thread.id, date)) continue
 
             val present = query("SELECT time FROM task WHERE thread_id = ? AND date = ?", thread.id, date) { LocalTime.parse(it.getString(0)) }
             val isNew = !exists("SELECT 1 FROM task WHERE thread_id = ?", thread.id)
-            for (time in schedule.times - present.toSet()) {
+            for (time in times - present.toSet()) {
                 // A thread or time that was only just added has not missed anything yet.
-                if ((isNew || present.isNotEmpty()) && schedule.times.any { it > time && date.atTime(it) <= now }) continue
+                if ((isNew || present.isNotEmpty()) && times.any { it > time && date.atTime(it) <= now }) continue
                 execSQL(
                     "INSERT INTO task(thread_id, name, date, time, state, comment, created_at, changed_at) VALUES(?, ?, ?, ?, 'ACTIVE', '', ?, ?)",
                     arrayOf<Any>(thread.id, thread.name, "$date", "$time", "$now", "$now"),
                 )
             }
 
-            if (once && !exists("SELECT 1 FROM task WHERE thread_id = ? AND (state = 'ACTIVE' OR changed_at >= ?)", thread.id, dayStart(now))) {
+            if (schedule.nextAfter(date) == null && !exists("SELECT 1 FROM task WHERE thread_id = ? AND (state = 'ACTIVE' OR changed_at >= ?)", thread.id, dayStart(now))) {
                 // Finished before today: the schedule has nothing left to do, its tasks stay as history.
                 execSQL("DELETE FROM thread WHERE id = ?", arrayOf<Any>(thread.id))
             }
@@ -234,7 +240,8 @@ class Db(context: Context, name: String?) : SQLiteOpenHelper(context, name, null
     }
 
     private fun ContentValues.put(schedule: Schedule) {
-        put("time", schedule.times.joinToString(","))
+        // For DATES every time comes with its date.
+        put("time", (schedule.dates.flatMap { (date, times) -> times.map(date::atTime) }.ifEmpty { schedule.times }).joinToString(","))
         put("start", "${schedule.start}")
         put("repeat", schedule.repeat.name)
         put("every", schedule.every)
@@ -273,14 +280,20 @@ class Db(context: Context, name: String?) : SQLiteOpenHelper(context, name, null
             arrayOf<Any>(thread.name, id, "${dayStart(now)}"),
         )
         if (moves) execSQL("UPDATE task SET date = ? WHERE thread_id = ?", arrayOf<Any>("$today", id))
-        val removed = oldTimes - thread.schedule.times.toSet()
-        val added = thread.schedule.times - oldTimes.toSet()
-        for ((from, to) in removed.zip(added)) execSQL(
-            "UPDATE task SET time = ? WHERE thread_id = ? AND time = ? AND (state = 'ACTIVE' OR date = $NEWEST_DATE)", arrayOf<Any>("$to", id, "$from"),
-        )
+        val dates = query(
+            "SELECT DISTINCT date FROM task WHERE thread_id = ? AND (state = 'ACTIVE' OR date = $NEWEST_DATE)", id,
+        ) { LocalDate.parse(it.getString(0)) }
+        for (date in dates) {
+            // Those that just moved here had the old times on another day.
+            val before = if (moves) oldTimes else old?.timesOn(date).orEmpty()
+            val after = thread.schedule.timesOn(date)
+            for ((from, to) in (before - after.toSet()).zip(after - before.toSet())) execSQL(
+                "UPDATE task SET time = ? WHERE thread_id = ? AND time = ? AND date = ?", arrayOf<Any>("$to", id, "$from", "$date"),
+            )
+        }
         // An active task on a day or time the new schedule leaves out is withdrawn, or kept as skipped if it has a comment.
         for (task in query("SELECT $TASK_COLUMNS FROM task WHERE thread_id = ? AND state = 'ACTIVE'", id, read = ::readTask)) {
-            if (thread.schedule.lastOn(task.date) == task.date && task.time in thread.schedule.times) continue
+            if (thread.schedule.lastOn(task.date) == task.date && task.time in thread.schedule.timesOn(task.date)) continue
             if (task.comment.isEmpty()) execSQL("DELETE FROM task WHERE id = ?", arrayOf<Any>(task.id))
             else setState(listOf(task.id), State.SKIPPED, now)
         }

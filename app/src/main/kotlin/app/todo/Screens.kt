@@ -608,8 +608,8 @@ private fun TickText(text: String, done: Boolean, bold: Boolean = false) {
 /** One line of icons: when it notifies and on which days, leaving out what is the same in [block], then [finished] and the next date. */
 @Composable
 private fun ScheduleLine(schedule: Schedule, block: Schedule? = null, finished: Task? = null) {
-    val showTimes = schedule.times != block?.times
     val showDays = block == null || !schedule.sameDays(block, LocalDate.now())
+    val showTimes = schedule.repeat != Repeat.DATES && (schedule.times != block?.times || block.repeat == Repeat.DATES)
     if (showTimes || showDays || finished != null) FlowRow(
         Modifier.padding(top = 2.dp), Arrangement.spacedBy(14.dp), Arrangement.spacedBy(2.dp),
     ) {
@@ -617,6 +617,13 @@ private fun ScheduleLine(schedule: Schedule, block: Schedule? = null, finished: 
         val n = schedule.every
         if (showDays) when (schedule.repeat) {
             Repeat.ONCE -> IconText(R.drawable.ic_calendar, "Once on", schedule.start.format(dateYearFormat))
+            Repeat.DATES -> {
+                val left = schedule.dates.filterKeys { it >= LocalDate.now() }.ifEmpty { schedule.dates.filterKeys { it == schedule.dates.keys.max() } }
+                for ((date, times) in left.entries.take(3)) {
+                    IconText(R.drawable.ic_calendar, "On", "${date.format(dateFormat)}  ${times.joinToString("  ")}")
+                }
+                if (left.size > 3) SmallGreyText("+${left.size - 3}")
+            }
             Repeat.DAYS -> IconText(R.drawable.ic_repeat, "Every", if (n == 1L) "day" else "$n days")
             Repeat.WEEKDAYS -> IconText(
                 R.drawable.ic_repeat, "Every", DayOfWeek.entries.filter { n.hasBit(it.ordinal) }.joinToString(" ") { it.short() },
@@ -657,8 +664,11 @@ private val TASK_INDENT = 12.dp
 
 private const val PAST_TASKS = -2L
 
-/** Blocks, NO_BLOCK and PAST_TASKS that are folded in "All tasks". Out here so that it outlasts a visit to another screen. */
-private val folded = mutableStateSetOf(PAST_TASKS)
+/** The history in the window of a thread. */
+private const val HISTORY = -3L
+
+/** What is folded in "All tasks" and the windows opened from it: blocks and the constants above. Out here so that it outlasts a visit to another screen. */
+private val folded = mutableStateSetOf(PAST_TASKS, HISTORY)
 
 /** Blocks that are folded in the current tasks. */
 private val foldedToday = mutableStateSetOf<Long>()
@@ -679,6 +689,15 @@ private fun FoldIcon(open: Boolean, modifier: Modifier = Modifier) {
 /** The triangle of a section without a title. */
 @Composable
 private fun FoldTriangle(section: Long, label: String) = FoldIcon(section !in folded, Modifier.folds(section, label, folded))
+
+/** Folds and unfolds the finished tasks below it. */
+@Composable
+private fun HistoryLine(section: Long, label: String, modifier: Modifier = Modifier) =
+    Row(modifier.fillMaxWidth().folds(section, label, folded), verticalAlignment = Alignment.CenterVertically) {
+        FoldIcon(section !in folded)
+        Icon(painterResource(R.drawable.ic_history), null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.outline)
+        HorizontalDivider(Modifier.weight(1f).padding(start = 12.dp), color = MaterialTheme.colorScheme.outline)
+    }
 
 /** A thin line down from the triangle, along the tasks of its section. */
 @Composable
@@ -761,9 +780,7 @@ fun AllScreen(cross: () -> Float, go: (Screen) -> Unit) {
             if (adding == NEW_BLOCK) item(key = "new block") { NewBlockField { adding = null } }
             item(key = "past") {
                 Row(Modifier.padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    FoldTriangle(PAST_TASKS, "Past tasks")
-                    Icon(painterResource(R.drawable.ic_history), null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.outline)
-                    HorizontalDivider(Modifier.weight(1f).padding(start = 12.dp), color = MaterialTheme.colorScheme.outline)
+                    HistoryLine(PAST_TASKS, "Past tasks", Modifier.weight(1f))
                     AddBlockButton { adding = NEW_BLOCK }
                 }
             }
@@ -788,20 +805,30 @@ private fun IconRow(icon: Int, label: String, content: @Composable () -> Unit) =
         content()
     }
 
+/** Looks like the number field that other choices have in its place. */
+@Composable
+private fun BoxedText(text: String, action: String, onClick: () -> Unit) {
+    val shape = OutlinedTextFieldDefaults.shape
+    Box(
+        Modifier.padding(start = 8.dp).height(OutlinedTextFieldDefaults.MinHeight).clip(shape)
+            .border(1.dp, MaterialTheme.colorScheme.outline, shape).clickable(onClickLabel = action, onClick = onClick)
+            .padding(horizontal = 16.dp),
+        contentAlignment = Alignment.Center,
+    ) { Text(text) }
+}
+
 /** Plain text that opens something to change it. */
 @Composable
 private fun ValueText(text: String, onClick: () -> Unit) =
     Text(text, Modifier.clip(MaterialTheme.shapes.small).clickable(onClick = onClick).padding(horizontal = 8.dp, vertical = 12.dp))
 
 @Composable
-private fun TimesRow(times: List<LocalTime>, canAdd: Boolean, onChange: (List<LocalTime>) -> Unit) {
+private fun Times(times: List<LocalTime>, onChange: (List<LocalTime>) -> Unit) {
     var editing by remember { mutableStateOf<LocalTime?>(null) }
     var adding by remember { mutableStateOf(false) }
-    IconRow(R.drawable.ic_bell, "Notify at") {
-        FlowRow(itemVerticalAlignment = Alignment.CenterVertically) {
-            times.forEach { ValueText("$it") { editing = it } }
-            if (canAdd) GreyButton(R.drawable.ic_add, "Add time") { adding = true }
-        }
+    FlowRow(itemVerticalAlignment = Alignment.CenterVertically) {
+        times.forEach { ValueText("$it") { editing = it } }
+        GreyButton(R.drawable.ic_add, "Add time") { adding = true }
     }
     editing?.let { old ->
         val delete = {
@@ -834,18 +861,57 @@ private fun TimeDialog(initial: LocalTime, onClose: () -> Unit, onDelete: (() ->
 private fun DatePick(date: LocalDate, onPick: (LocalDate) -> Unit, button: @Composable (text: String, open: () -> Unit) -> Unit) {
     var open by remember { mutableStateOf(false) }
     button(date.format(dateYearFormat)) { open = true }
-    if (open) {
-        // The picker works in UTC midnights.
-        val state = rememberDatePickerState(date.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli())
-        DatePickerDialog(
-            onDismissRequest = { open = false },
-            confirmButton = {
-                DialogButtons({ open = false }, {
-                    state.selectedDateMillis?.let { onPick(Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate()) }
-                    open = false
-                })
-            },
-        ) { DatePicker(state) }
+    if (open) DateDialog(date, { open = false }) {
+        onPick(it)
+        open = false
+    }
+}
+
+@Composable
+private fun DateDialog(initial: LocalDate, onClose: () -> Unit, onDelete: (() -> Unit)? = null, onPick: (LocalDate) -> Unit) {
+    // The picker works in UTC midnights.
+    val state = rememberDatePickerState(initial.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli())
+    DatePickerDialog(
+        onDismissRequest = onClose,
+        confirmButton = {
+            val pick = { onPick(state.selectedDateMillis?.let { Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate() } ?: initial) }
+            DialogButtons(onClose, pick, onDelete)
+        },
+    ) { DatePicker(state) }
+}
+
+/** A line for each date with its times, and one to add a date. */
+@Composable
+private fun DatesField(dates: Map<LocalDate, List<LocalTime>>, onChange: (Map<LocalDate, List<LocalTime>>) -> Unit) {
+    var editing by remember { mutableStateOf<LocalDate?>(null) }
+    var adding by remember { mutableStateOf(false) }
+    for ((date, times) in dates) key(date) {
+        IconRow(R.drawable.ic_calendar, "On") {
+            ValueText(date.format(dateFormat)) { editing = date }
+            Times(times) { onChange(dates + (date to it)) }
+        }
+    }
+    IconButton({ adding = true }, Modifier.offset(x = (-12).dp)) {
+        Icon(painterResource(R.drawable.ic_add), "Add date", tint = MaterialTheme.colorScheme.outline)
+    }
+
+    /** A date that is there already gets the times as well. */
+    fun Map<LocalDate, List<LocalTime>>.with(date: LocalDate, times: List<LocalTime>) =
+        (this + (date to (this[date].orEmpty() + times).distinct().sorted())).toSortedMap()
+
+    editing?.let { old ->
+        val delete = {
+            onChange(dates - old)
+            editing = null
+        }
+        DateDialog(old, { editing = null }, delete.takeIf { dates.size > 1 }) {
+            onChange((dates - old).with(it, dates.getValue(old)))
+            editing = null
+        }
+    }
+    if (adding) DateDialog(dates.keys.last().plusDays(1), { adding = false }) {
+        onChange(if (it in dates) dates else dates.with(it, dates.values.last()))
+        adding = false
     }
 }
 
@@ -924,11 +990,15 @@ private class ScheduleDraft(initial: Schedule) {
     var weekdays by mutableLongStateOf(if (initial.repeat == Repeat.WEEKDAYS) initial.every else 1L shl initial.start.dayOfWeek.ordinal)
     var monthDays by mutableLongStateOf(if (initial.repeat == Repeat.MONTHDAYS) initial.every else 1L shl initial.start.dayOfMonth - 1)
 
+    /** For DATES. Begins with one line for the other settings. */
+    var dates by mutableStateOf(initial.dates.ifEmpty { mapOf(maxOf(initial.start, LocalDate.now()) to initial.times) })
+
     val result: Schedule
-        get() = schedule.copy(
+        get() = if (schedule.repeat == Repeat.DATES) onDates(dates) else schedule.copy(
+            dates = emptyMap(),
             times = if (schedule.repeat == Repeat.ONCE) schedule.times.take(1) else schedule.times,
             every = when (schedule.repeat) {
-                Repeat.ONCE -> 1
+                Repeat.ONCE, Repeat.DATES -> 1
                 Repeat.WEEKDAYS -> weekdays
                 Repeat.MONTHDAYS -> monthDays
                 else -> number.toLongOrNull()?.coerceAtLeast(1) ?: 1
@@ -957,13 +1027,12 @@ private fun MonthDaysField(days: Long, onChange: (Long) -> Unit) = Column {
 private fun ScheduleFields(draft: ScheduleDraft) {
     val schedule = draft.schedule
     val names = mapOf(
-        Repeat.ONCE to "Once", Repeat.DAYS to "Every N days", Repeat.WEEKDAYS to "Days of week",
+        Repeat.ONCE to "Once", Repeat.DATES to "Several times", Repeat.DAYS to "Every N days", Repeat.WEEKDAYS to "Days of week",
         Repeat.MONTHDAYS to "Days of month", Repeat.MONTHS to "Every N months",
     )
     var choosing by remember { mutableStateOf(false) }
     val setStart = { date: LocalDate -> draft.schedule = schedule.copy(start = date) }
 
-    TimesRow(draft.result.times, canAdd = schedule.repeat != Repeat.ONCE) { draft.schedule = schedule.copy(times = it) }
     IconRow(R.drawable.ic_repeat, "Repeat") {
         Box {
             Row(
@@ -982,15 +1051,15 @@ private fun ScheduleFields(draft: ScheduleDraft) {
                 }
             }
         }
-        // Looks like the number field that the other choices have here.
-        if (schedule.repeat == Repeat.ONCE) DatePick(schedule.start, setStart) { text, open ->
-            val shape = OutlinedTextFieldDefaults.shape
-            Box(
-                Modifier.padding(start = 8.dp).height(OutlinedTextFieldDefaults.MinHeight).clip(shape)
-                    .border(1.dp, MaterialTheme.colorScheme.outline, shape).clickable(onClickLabel = "Change date", onClick = open)
-                    .padding(horizontal = 16.dp),
-                contentAlignment = Alignment.Center,
-            ) { Text(text) }
+        if (schedule.repeat == Repeat.ONCE) {
+            val time = schedule.times.first()
+            var pickingTime by remember { mutableStateOf(false) }
+            DatePick(schedule.start, setStart) { text, open -> BoxedText(text, "Change date", open) }
+            BoxedText("$time", "Change time") { pickingTime = true }
+            if (pickingTime) TimeDialog(time, { pickingTime = false }) {
+                draft.schedule = schedule.copy(times = listOf(it))
+                pickingTime = false
+            }
         }
         if (schedule.repeat == Repeat.DAYS || schedule.repeat == Repeat.MONTHS) OutlinedTextField(
             draft.number, { draft.number = it.filter(Char::isDigit).take(3) },
@@ -1006,8 +1075,12 @@ private fun ScheduleFields(draft: ScheduleDraft) {
     if (schedule.repeat == Repeat.MONTHDAYS) MonthDaysField(draft.monthDays) { draft.monthDays = it }
     // Once begun, a schedule without an interval no longer depends on its start. A single date is next to "Once".
     val everyDay = schedule.repeat == Repeat.DAYS && draft.result.every == 1L
-    if (schedule.repeat != Repeat.ONCE && (schedule.start > LocalDate.now() || !everyDay && !schedule.picksDays)) {
+    if (schedule.repeat != Repeat.ONCE && schedule.repeat != Repeat.DATES && (schedule.start > LocalDate.now() || !everyDay && !schedule.picksDays)) {
         DatePick(schedule.start, setStart) { text, open -> IconRow(R.drawable.ic_calendar, "Starting") { ValueText(text, open) } }
+    }
+    if (schedule.repeat == Repeat.DATES) DatesField(draft.dates) { draft.dates = it }
+    else if (schedule.repeat != Repeat.ONCE) IconRow(R.drawable.ic_bell, "Notify at") {
+        Times(schedule.times) { draft.schedule = schedule.copy(times = it) }
     }
 }
 
@@ -1070,8 +1143,8 @@ fun EditThreadScreen(original: TaskThread, task: Task?, close: () -> Unit) {
         }
         ScheduleFields(draft)
         if (history.isNotEmpty()) {
-            Icon(painterResource(R.drawable.ic_history), "History", tint = MaterialTheme.colorScheme.outline)
-            history.take(100).forEach {
+            HistoryLine(HISTORY, "History", Modifier.offset(x = (-8).dp)) // the triangle has 8 dp around it
+            if (HISTORY !in folded) history.take(100).forEach {
                 StateText(it.state, it.note(it.date.format(dateYearFormat), history), Modifier.fillMaxWidth().clickable { viewing = it }.padding(vertical = 12.dp))
             }
         }
