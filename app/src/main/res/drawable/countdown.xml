@@ -1,0 +1,15 @@
+<animated-vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt">
+    <aapt:attr name="android:drawable">
+        <vector android:width="300dp" android:height="3dp" android:viewportWidth="300" android:viewportHeight="3">
+            <path android:name="line" android:pathData="M0,1.5 H300" android:strokeColor="#FF8573C2" android:strokeWidth="3" />
+        </vector>
+    </aapt:attr>
+    <!-- As long as CHOICE_MILLIS in Notifier.kt. -->
+    <target android:name="line">
+        <aapt:attr name="android:animation">
+            <objectAnimator
+                android:duration="3000" android:interpolator="@android:interpolator/linear"
+                android:propertyName="trimPathEnd" android:valueFrom="1" android:valueTo="0" android:valueType="floatType" />
+        </aapt:attr>
+    </target>
+</animated-vector>

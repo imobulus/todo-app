@@ -12,7 +12,7 @@ Android to-do list with blocks, repeating tasks and one sticky notification. Eve
 
 ## Screens
 
-- The notification counts active tasks whose thread's notify time has passed. Snooze hides it for 30 minutes.
+- The notification counts active tasks whose thread's notify time has passed. Snooze hides it for 30 minutes, or for 1 or 2 hours if that is picked within 3 seconds.
 - The main list shows those same tasks. Below it, the flag opens what was completed today (days run from 04:00) and the clock opens today's upcoming tasks.
 - A ticked task keeps its place until the app is next opened.
 - New tasks in a block start with its schedule. When that changes, tasks that still match it follow; "All tasks" shows only where a task differs.
