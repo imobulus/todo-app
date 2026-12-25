@@ -12,6 +12,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -190,40 +191,42 @@ fun CurrentScreen(cross: () -> Float, openedAt: LocalDateTime, notificationsOn: 
 
     /** What lies over the end of a row: options after a tick, actions after a tap. So neither changes the row's height. */
     @Composable
-    fun RowEnd(optionKeys: Set<Long>?, showActions: Boolean, content: @Composable RowScope.() -> Unit) = Row {
+    fun RowEnd(optionKeys: Set<Long>?, showActions: Boolean, deleting: Boolean, content: @Composable RowScope.() -> Unit) = Row {
         // Keeps the buttons filled in while they fade out.
         var lastKeys by remember { mutableStateOf(emptySet<Long>()) }
         if (optionKeys != null) lastKeys = optionKeys
         FadingButtons(optionKeys != null) { Options(lastKeys) }
         // Options take the place of the actions, so those must not linger beside them.
-        FadingButtons(showActions, if (optionKeys != null) ExitTransition.None else SLOW_FADE, content)
+        FadingButtons(showActions && !deleting, if (optionKeys != null || deleting) ExitTransition.None else SLOW_FADE, content)
     }
 
     @Composable
-    fun ItemRow(item: Item, time: Boolean = false) = Box(
-        Modifier.dragRow(drag, item.thread?.let { Dragged(it.id, isBlock = false, item.task.id) }, item.task.name).fillMaxWidth().padding(horizontal = 8.dp),
-        contentAlignment = Alignment.CenterEnd,
-    ) {
-        val row = "task ${item.task.id}"
-        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-            Checkbox(
-                item.done, { if (it) tick(listOf(item)) else untick(setOf(item.task.id)) },
-                Modifier.semantics { contentDescription = item.task.name },
-                enabled = !item.done || item.thread != null, // without a thread there is no going back to active
-            )
-            Column(Modifier.weight(1f).showsActions { actions.show(row) }.padding(vertical = 8.dp)) {
-                TickText(item.task.name, item.done)
-                val note = listOf(if (time) "${item.task.time}" else "", item.task.comment).filter { it.isNotEmpty() }.joinToString("  ")
-                // The list of finished tasks also says how they ended.
-                if (item in finished) StateText(item.task.state, item.task.note("", items.map { it.task })) else if (note.isNotEmpty()) SmallGreyText(note)
+    fun ItemRow(item: Item, time: Boolean = false) = Deletable({
+        item.thread?.let { db.deleteThread(it.id, LocalDateTime.now()) }
+        afterDelete(context)
+    }) { deleting, delete ->
+        Box(
+            Modifier.dragRow(drag, item.thread?.let { Dragged(it.id, isBlock = false, item.task.id) }, item.task.name).fillMaxWidth().padding(horizontal = 8.dp),
+            contentAlignment = Alignment.CenterEnd,
+        ) {
+            val row = "task ${item.task.id}"
+            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(
+                    item.done, { if (it) tick(listOf(item)) else untick(setOf(item.task.id)) },
+                    Modifier.semantics { contentDescription = item.task.name },
+                    enabled = !item.done || item.thread != null, // without a thread there is no going back to active
+                )
+                Column(Modifier.weight(1f).showsActions { actions.show(row) }.padding(vertical = 8.dp)) {
+                    TickText(item.task.name, item.done)
+                    val note = listOf(if (time) "${item.task.time}" else "", item.task.comment).filter { it.isNotEmpty() }.joinToString("  ")
+                    // The list of finished tasks also says how they ended.
+                    if (item in finished) StateText(item.task.state, item.task.note("", items.map { it.task })) else if (note.isNotEmpty()) SmallGreyText(note)
+                }
             }
-        }
-        RowEnd(options.find { it == setOf(item.task.id) }, actions.row == row) {
-            if (item.thread != null) GreyButton(R.drawable.ic_trash, "Delete") {
-                db.deleteThread(item.thread.id, LocalDateTime.now())
-                afterDelete(context)
+            RowEnd(options.find { it == setOf(item.task.id) }, actions.row == row, deleting) {
+                if (item.thread != null) GreyButton(R.drawable.ic_trash, "Delete", onClick = delete)
+                GreyButton(R.drawable.ic_change, "Edit") { open(item) }
             }
-            GreyButton(R.drawable.ic_change, "Edit") { open(item) }
         }
     }
 
@@ -256,7 +259,7 @@ fun CurrentScreen(cross: () -> Float, openedAt: LocalDateTime, notificationsOn: 
             item(key = NO_BLOCK) {
                 Column(Modifier.fillMaxWidth().heightIn(min = 24.dp).dropTarget(drag, NO_BLOCK)) {
                     if (current.isEmpty()) Text("Nothing left to do.", Modifier.padding(16.dp))
-                    current.filter { it.block == null }.forEach { ItemRow(it) }
+                    current.filter { it.block == null }.forEach { key(it.task.id) { ItemRow(it) } }
                 }
             }
             val shown = blocks.filter { block -> current.any { it.block?.id == block.id } || newBlocks[block.id]?.let { it >= openedAt } == true }
@@ -265,25 +268,23 @@ fun CurrentScreen(cross: () -> Float, openedAt: LocalDateTime, notificationsOn: 
                 val keys = group.map { it.task.id }.toSet()
                 val done = group.isNotEmpty() && group.all { it.done }
                 Column(Modifier.dropTarget(drag, block.id).padding(vertical = 4.dp)) {
-                    Box(
-                        Modifier.dragRow(drag, Dragged(block.id, isBlock = true), block.name).fillMaxWidth().padding(end = 8.dp),
-                        contentAlignment = Alignment.CenterEnd,
-                    ) {
+                    BlockHeader(block, Modifier.dragRow(drag, Dragged(block.id, isBlock = true), block.name)) { deleting, delete ->
                         BlockTitle(block, done, dim = group.isEmpty(), foldedToday) { actions.show(block.id) }
-                        RowEnd(options.find { it.size > 1 && keys.containsAll(it) }, actions.row == block.id) {
-                            DeleteBlockButton(block)
-                            if (group.isNotEmpty()) GreyToggle(R.drawable.ic_check, "Whole block done", done) {
+                        RowEnd(options.find { it.size > 1 && keys.containsAll(it) }, actions.row == block.id, deleting) {
+                            // Edit is next to where a tap folds, as hitting it by mistake does no harm.
+                            GreyButton(R.drawable.ic_change, "Edit block", NARROW) { go(Screen.EditBlock(block, Screen.Current)) }
+                            GreyButton(R.drawable.ic_trash, "Delete block", NARROW, delete)
+                            if (group.isNotEmpty()) GreyToggle(R.drawable.ic_check, "Whole block done", done, NARROW) {
                                 if (it) tick(group) else untick(keys)
                                 actions.show(null)
                             }
-                            GreyButton(R.drawable.ic_change, "Edit block") { go(Screen.EditBlock(block, Screen.Current)) }
-                            GreyButton(R.drawable.ic_add, "Add task to ${block.name}") {
+                            GreyButton(R.drawable.ic_add, "Add task to ${block.name}", NARROW) {
                                 foldedToday -= block.id
                                 adding = block.id
                             }
                         }
                     }
-                    AnimatedVisibility(block.id !in foldedToday) { Column { group.forEach { ItemRow(it) } } }
+                    AnimatedVisibility(block.id !in foldedToday) { Column { group.forEach { key(it.task.id) { ItemRow(it) } } } }
                     if (adding == block.id) TaskNameField({ adding = null }) { add(it, block) }
                 }
             }
@@ -337,8 +338,8 @@ private fun Header(title: @Composable () -> Unit = {}, navigationIcon: @Composab
     )
 
 @Composable
-private fun GreyButton(icon: Int, label: String, onClick: () -> Unit) =
-    IconButton(onClick, colors = IconButtonDefaults.iconButtonColors(contentColor = MaterialTheme.colorScheme.outline)) {
+private fun GreyButton(icon: Int, label: String, modifier: Modifier = Modifier, onClick: () -> Unit) =
+    IconButton(onClick, modifier, colors = IconButtonDefaults.iconButtonColors(contentColor = MaterialTheme.colorScheme.outline)) {
         Icon(painterResource(icon), label)
     }
 
@@ -351,22 +352,43 @@ private fun afterDelete(context: Context) {
     Toast.makeText(context, "Removals can be reverted in history", Toast.LENGTH_LONG).show()
 }
 
-/** Deletes without asking, as the history can restore it. Leftmost, away from where the tap was that made it appear. */
+/** For the icons of a block, which are up to four and should cover little of its title. */
+private val NARROW = Modifier.size(36.dp, 48.dp)
+
+/** Turns red and shrinks away before [onDelete] runs, to show what was deleted. It does not ask, as the history can restore it. */
 @Composable
-private fun DeleteBlockButton(block: Block) {
+private fun Deletable(onDelete: () -> Unit, content: @Composable (deleting: Boolean, delete: () -> Unit) -> Unit) {
+    var deleting by remember { mutableStateOf(false) }
+    val finish = saveOnLeave { if (deleting) onDelete() }
+    if (deleting) LaunchedEffect(Unit) {
+        delay(700)
+        finish()
+    }
+    // From a transparent red, as Color.Transparent is black and would flash grey.
+    val color by animateColorAsState(MaterialTheme.colorScheme.errorContainer.copy(alpha = if (deleting) 1f else 0f), tween(150))
+    AnimatedVisibility(!deleting, exit = shrinkVertically(tween(350, 350)) + fadeOut(tween(350, 350))) {
+        Box(Modifier.background(color)) { content(deleting) { deleting = true } }
+    }
+}
+
+/** The title of a block with what lies over its end. */
+@Composable
+private fun BlockHeader(block: Block, modifier: Modifier, content: @Composable (deleting: Boolean, delete: () -> Unit) -> Unit) {
     val context = LocalContext.current
-    GreyButton(R.drawable.ic_trash, "Delete block") {
+    Deletable({
         Db.get(context).deleteBlock(block.id, LocalDateTime.now())
         afterDelete(context)
+    }) { deleting, delete ->
+        Box(modifier.fillMaxWidth().padding(end = 8.dp), contentAlignment = Alignment.CenterEnd) { content(deleting, delete) }
     }
 }
 
 /** A plain grey icon that gets a light circle while [on]. */
 @Composable
-private fun GreyToggle(icon: Int, label: String, on: Boolean, onChange: (Boolean) -> Unit) {
+private fun GreyToggle(icon: Int, label: String, on: Boolean, modifier: Modifier = Modifier, onChange: (Boolean) -> Unit) {
     val grey = MaterialTheme.colorScheme.outline
     IconToggleButton(
-        on, onChange,
+        on, onChange, modifier,
         colors = IconButtonDefaults.iconToggleButtonColors(
             contentColor = grey, checkedContentColor = grey, checkedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
         ),
@@ -386,14 +408,14 @@ private fun FadingButtons(visible: Boolean, exit: ExitTransition = SLOW_FADE, co
 private fun Modifier.showsActions(onClick: () -> Unit) =
     clickable(interactionSource = null, indication = null, onClickLabel = "Show actions", onClick = onClick)
 
-/** A tap on the left two thirds folds the block, one on the right third shows its actions. */
+/** A tap folds the block, except on the right quarter, where it shows the actions. */
 @Composable
 private fun BlockTitle(
     block: Block, done: Boolean, dim: Boolean, folded: MutableSet<Long>, subtitle: (@Composable () -> Unit)? = null, onActions: () -> Unit,
 ) = Box {
     // Behind the texts, which let taps through, because screen readers skip what is covered.
     Row(Modifier.matchParentSize()) {
-        Box(Modifier.weight(2f).fillMaxHeight().folds(block.id, "Tasks in ${block.name}", folded))
+        Box(Modifier.weight(3f).fillMaxHeight().folds(block.id, "Tasks in ${block.name}", folded))
         Box(Modifier.weight(1f).fillMaxHeight().showsActions(onActions).semantics { contentDescription = "Actions for ${block.name}" })
     }
     Row(verticalAlignment = if (subtitle == null) Alignment.CenterVertically else Alignment.Top) {
@@ -783,15 +805,12 @@ fun AllScreen(cross: () -> Float, go: (Screen) -> Unit) {
             }
             items(blocks, key = { it.id }) { block ->
                 Column(Modifier.dropTarget(drag, block.id)) {
-                    Box(
-                        Modifier.dragRow(drag, Dragged(block.id, isBlock = true), block.name).fillMaxWidth().padding(end = 8.dp),
-                        contentAlignment = Alignment.CenterEnd,
-                    ) {
+                    BlockHeader(block, Modifier.dragRow(drag, Dragged(block.id, isBlock = true), block.name)) { deleting, delete ->
                         BlockTitle(block, done = false, dim = false, folded, { ScheduleLine(block.schedule) }) { actions.show(block.id) }
-                        FadingButtons(actions.row == block.id) {
-                            DeleteBlockButton(block)
-                            GreyButton(R.drawable.ic_change, "Edit block") { go(Screen.EditBlock(block, Screen.All)) }
-                            GreyButton(R.drawable.ic_add, "Add task to ${block.name}") {
+                        FadingButtons(actions.row == block.id && !deleting, if (deleting) ExitTransition.None else SLOW_FADE) {
+                            GreyButton(R.drawable.ic_change, "Edit block", NARROW) { go(Screen.EditBlock(block, Screen.All)) }
+                            GreyButton(R.drawable.ic_trash, "Delete block", NARROW, delete)
+                            GreyButton(R.drawable.ic_add, "Add task to ${block.name}", NARROW) {
                                 folded -= block.id
                                 adding = block.id
                             }
