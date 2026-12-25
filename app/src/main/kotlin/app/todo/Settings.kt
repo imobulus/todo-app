@@ -2,6 +2,7 @@ package app.todo
 
 import android.content.Context
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -28,11 +29,16 @@ import androidx.core.content.edit
 var leftHanded by mutableStateOf(false)
     private set
 
+/** Whether the notification stays until its tasks are finished. If not, it can be swiped away until another task becomes due. */
+var persistentNotification by mutableStateOf(true)
+    private set
+
 private fun prefs(context: Context) = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
 
-/** Call before anything is shown. */
+/** Call before anything is shown, notifications included. */
 fun loadSettings(context: Context) {
     leftHanded = prefs(context).getBoolean("leftHanded", false)
+    persistentNotification = prefs(context).getBoolean("persistentNotification", true)
 }
 
 @Composable
@@ -44,15 +50,26 @@ fun SettingsScreen(close: () -> Unit) {
             Header({ Text("Settings") }, navigationIcon = { IconButton(close) { Icon(painterResource(R.drawable.ic_back), "Back") } })
         },
     ) { padding ->
-        Row(
-            Modifier.padding(padding).fillMaxWidth().heightIn(min = 56.dp).toggleable(leftHanded, role = Role.Switch) {
+        Column(Modifier.padding(padding)) {
+            SwitchRow("Left-handed", leftHanded) {
                 leftHanded = it
                 prefs(context).edit { putBoolean("leftHanded", it) }
-            }.padding(horizontal = 16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text("Left-handed", Modifier.weight(1f))
-            Switch(leftHanded, null)
+            }
+            SwitchRow("Persistent notification", persistentNotification) {
+                persistentNotification = it
+                prefs(context).edit { putBoolean("persistentNotification", it) }
+                refresh(context)
+            }
         }
     }
 }
+
+@Composable
+private fun SwitchRow(label: String, on: Boolean, onChange: (Boolean) -> Unit) =
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 56.dp).toggleable(on, role = Role.Switch, onValueChange = onChange).padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, Modifier.weight(1f))
+        Switch(on, null)
+    }

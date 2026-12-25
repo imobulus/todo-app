@@ -22,6 +22,7 @@ import java.time.ZoneId
 private const val CHANNEL = "tasks"
 private const val SNOOZE = "app.todo.SNOOZE"
 private const val CHOOSE_SNOOZE = "app.todo.CHOOSE_SNOOZE"
+private const val DISMISSED = "app.todo.DISMISSED"
 
 /** The snooze buttons and their minutes. The first one is used if nothing is chosen in time. */
 private val SNOOZES = listOf("✓ 30min" to 30, "1h" to 60, "2h" to 120)
@@ -56,12 +57,15 @@ fun refresh(context: Context) {
     val lastCheck = prefs.getLong("lastCheck", nowMs)
     val alert = snoozeUntil in lastCheck + 1..nowMs || due.any { it.due.millis() in lastCheck + 1..nowMs }
 
+    val dismissed = prefs.getBoolean("dismissed", false) && !persistentNotification && !alert
+
     val manager = NotificationManagerCompat.from(context)
-    if (snoozeUntil > nowMs || due.isEmpty()) manager.cancel(1) else notify(context, manager, due, alert, choosing)
+    if (snoozeUntil > nowMs || due.isEmpty() || dismissed) manager.cancel(1) else notify(context, manager, due, alert, choosing)
     prefs.edit {
         putLong("lastCheck", nowMs)
         putLong("snoozeUntil", snoozeUntil)
         putLong("choiceUntil", if (choosing) choiceUntil else 0)
+        putBoolean("dismissed", dismissed)
     }
 
     val nextAppearances = db.threads().mapNotNull { thread ->
@@ -94,10 +98,10 @@ private fun notify(context: Context, manager: NotificationManagerCompat, due: Li
         .setContentTitle(title)
         .setContentText(names.replace("\n", ", "))
         .setContentIntent(open)
-        .setOngoing(true)
+        .setOngoing(persistentNotification)
         .setSilent(!alert)
-        // Android 14+ lets people swipe ongoing notifications away; this puts it back.
-        .setDeleteIntent(broadcast(context, "app.todo.DISMISSED"))
+        // Android 14+ lets people swipe ongoing notifications away too; refresh() then puts a persistent one back.
+        .setDeleteIntent(broadcast(context, DISMISSED))
     if (choosing) {
         // A layout of our own because the standard progress bar cannot animate by itself.
         val view = RemoteViews(context.packageName, R.layout.snooze)
@@ -118,6 +122,7 @@ private fun broadcast(context: Context, action: String, minutes: Int = 0) = Pend
 /** Handles our own alarm and notification buttons, plus reboots, app updates and clock changes. */
 class Receiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        loadSettings(context)
         val now = System.currentTimeMillis()
         val prefs = context.getSharedPreferences("notifier", Context.MODE_PRIVATE)
         when (intent.action) {
@@ -127,6 +132,7 @@ class Receiver : BroadcastReceiver() {
                 val app = context.applicationContext
                 Handler(Looper.getMainLooper()).postDelayed({ refresh(app) }, CHOICE_MILLIS + 50)
             }
+            DISMISSED -> prefs.edit { putBoolean("dismissed", true) }
             SNOOZE -> prefs.edit {
                 putLong("choiceUntil", 0)
                 putLong("snoozeUntil", now + minutes(intent.getIntExtra("minutes", 0)))
