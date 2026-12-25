@@ -260,11 +260,7 @@ fun CurrentScreen(cross: () -> Float, openedAt: LocalDateTime, notificationsOn: 
                         Modifier.dragRow(drag, Dragged(block.id, isBlock = true), block.name).fillMaxWidth().padding(end = 8.dp),
                         contentAlignment = Alignment.CenterEnd,
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (group.isEmpty()) Spacer(Modifier.width(FOLD_WIDTH))
-                            else FoldTriangle(block.id, "Tasks in ${block.name}", foldedToday)
-                            BlockTitle(block, done, dim = group.isEmpty()) { actions.show(block.id) }
-                        }
+                        BlockTitle(block, done, foldedToday.takeIf { group.isNotEmpty() }) { actions.show(block.id) }
                         RowEnd(options.find { it.size > 1 && keys.containsAll(it) }, actions.row == block.id) {
                             if (group.isNotEmpty()) GreyToggle(R.drawable.ic_check, "Whole block done", done) {
                                 if (it) tick(group) else untick(keys)
@@ -361,18 +357,31 @@ private fun FadingButtons(visible: Boolean, exit: ExitTransition = SLOW_FADE, co
 private fun Modifier.showsActions(onClick: () -> Unit) =
     clickable(interactionSource = null, indication = null, onClickLabel = "Show actions", onClick = onClick)
 
+/**
+ * A tap on the left two thirds folds the block, one on the right third shows its actions.
+ * Without [folded] there is nothing to fold: the title is grey and all of it shows the actions.
+ */
 @Composable
 private fun BlockTitle(
-    block: Block, done: Boolean, dim: Boolean, subtitle: @Composable () -> Unit = {}, onClick: () -> Unit,
-) = Column(
-    Modifier.fillMaxWidth().heightIn(min = 48.dp).showsActions(onClick)
-        .padding(end = 8.dp, top = 8.dp, bottom = 8.dp),
-    verticalArrangement = Arrangement.Center,
-) {
-    CompositionLocalProvider(LocalContentColor provides if (dim) MaterialTheme.colorScheme.outline else LocalContentColor.current) {
-        TickText(block.name, done, bold = !dim)
+    block: Block, done: Boolean, folded: MutableSet<Long>?, subtitle: (@Composable () -> Unit)? = null, onActions: () -> Unit,
+) = Box {
+    // Behind the texts, which let taps through, because screen readers skip what is covered.
+    Row(Modifier.matchParentSize()) {
+        if (folded != null) Box(Modifier.weight(2f).fillMaxHeight().folds(block.id, "Tasks in ${block.name}", folded))
+        Box(Modifier.weight(1f).fillMaxHeight().showsActions(onActions).semantics { contentDescription = "Actions for ${block.name}" })
     }
-    subtitle()
+    Row(verticalAlignment = if (subtitle == null) Alignment.CenterVertically else Alignment.Top) {
+        if (folded != null) FoldIcon(block.id !in folded) else Spacer(Modifier.width(FOLD_WIDTH))
+        Column(
+            Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(end = 8.dp, top = 8.dp, bottom = 8.dp),
+            verticalArrangement = Arrangement.Center,
+        ) {
+            CompositionLocalProvider(LocalContentColor provides if (folded == null) MaterialTheme.colorScheme.outline else LocalContentColor.current) {
+                TickText(block.name, done, bold = folded != null)
+            }
+            subtitle?.invoke()
+        }
+    }
 }
 
 /** Back on the left, checkmark on the right, and a trash can between them if there is something to delete. */
@@ -639,18 +648,22 @@ private val folded = mutableStateSetOf(PAST_TASKS)
 /** Blocks that are folded in the current tasks. */
 private val foldedToday = mutableStateSetOf<Long>()
 
-/** Folds and unfolds a section. */
+/** A tap folds or unfolds [section]. */
+private fun Modifier.folds(section: Long, label: String, folded: MutableSet<Long>) =
+    toggleable(section !in folded, interactionSource = null, indication = null) { if (it) folded -= section else folded += section }
+        .semantics { contentDescription = label }
+
 @Composable
-private fun FoldTriangle(section: Long, label: String, folded: MutableSet<Long>) {
-    val open = section !in folded
+private fun FoldIcon(open: Boolean, modifier: Modifier = Modifier) {
     val turn by animateFloatAsState(if (open) 0f else -90f)
-    Box(
-        Modifier.size(FOLD_WIDTH, 40.dp).toggleable(open, interactionSource = null, indication = null) {
-            if (it) folded -= section else folded += section
-        }.padding(start = 4.dp),
-        contentAlignment = Alignment.Center,
-    ) { Icon(painterResource(R.drawable.ic_dropdown), label, Modifier.rotated(turn), tint = MaterialTheme.colorScheme.outline) }
+    Box(modifier.size(FOLD_WIDTH, 40.dp).padding(start = 4.dp), contentAlignment = Alignment.Center) {
+        Icon(painterResource(R.drawable.ic_dropdown), null, Modifier.rotated(turn), tint = MaterialTheme.colorScheme.outline)
+    }
 }
+
+/** The triangle of a section without a title. */
+@Composable
+private fun FoldTriangle(section: Long, label: String) = FoldIcon(section !in folded, Modifier.folds(section, label, folded))
 
 /** A thin line down from the triangle, along the tasks of its section. */
 @Composable
@@ -701,7 +714,7 @@ fun AllScreen(cross: () -> Float, go: (Screen) -> Unit) {
             item(key = NO_BLOCK) {
                 Column(Modifier.fillMaxWidth().heightIn(min = 24.dp).dropTarget(drag, NO_BLOCK)) {
                     val group = threads.filter { it.blockId == null }
-                    if (group.isNotEmpty()) FoldTriangle(NO_BLOCK, "Tasks without a block", folded)
+                    if (group.isNotEmpty()) FoldTriangle(NO_BLOCK, "Tasks without a block")
                     AnimatedVisibility(NO_BLOCK !in folded) { Column(Modifier.sectionLine()) { group.forEach { ThreadRow(it) } } }
                 }
             }
@@ -711,10 +724,7 @@ fun AllScreen(cross: () -> Float, go: (Screen) -> Unit) {
                         Modifier.dragRow(drag, Dragged(block.id, isBlock = true), block.name).fillMaxWidth().padding(end = 8.dp),
                         contentAlignment = Alignment.CenterEnd,
                     ) {
-                        Row {
-                            FoldTriangle(block.id, "Tasks in ${block.name}", folded)
-                            BlockTitle(block, done = false, dim = false, { ScheduleLine(block.schedule) }) { actions.show(block.id) }
-                        }
+                        BlockTitle(block, done = false, folded, { ScheduleLine(block.schedule) }) { actions.show(block.id) }
                         FadingButtons(actions.row == block.id) {
                             GreyButton(R.drawable.ic_change, "Edit block") { go(Screen.EditBlock(block, Screen.All)) }
                             GreyButton(R.drawable.ic_add, "Add task to ${block.name}") {
@@ -736,7 +746,7 @@ fun AllScreen(cross: () -> Float, go: (Screen) -> Unit) {
             if (adding == NEW_BLOCK) item(key = "new block") { NewBlockField { adding = null } }
             item(key = "past") {
                 Row(Modifier.padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    FoldTriangle(PAST_TASKS, "Past tasks", folded)
+                    FoldTriangle(PAST_TASKS, "Past tasks")
                     Icon(painterResource(R.drawable.ic_history), null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.outline)
                     HorizontalDivider(Modifier.weight(1f).padding(start = 12.dp), color = MaterialTheme.colorScheme.outline)
                     AddBlockButton { adding = NEW_BLOCK }
