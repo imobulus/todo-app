@@ -183,10 +183,9 @@ class Db(context: Context, name: String?) : SQLiteOpenHelper(context, name, null
             "HAVING thread_id IS NOT NULL AND sum(state = 'ACTIVE') = 0)",
     ) { it.getLong(8) to readTask(it) }.toMap()
 
-    /** Finished tasks whose thread is gone or deleted, newest first. */
-    fun pastTasks() = query(
-        "SELECT $TASK_COLUMNS FROM task WHERE (thread_id IS NULL OR $DELETED) AND state != 'ACTIVE' ORDER BY changed_at DESC", read = ::readTask,
-    )
+    /** Every finished or missed task, latest change first. */
+    // shortcut: only the last 1000, load them page by page if older ones are ever missed
+    fun history() = query("SELECT $TASK_COLUMNS FROM task WHERE state != 'ACTIVE' ORDER BY changed_at DESC LIMIT 1000", read = ::readTask)
 
     /** Active tasks, and those whose state changed today. */
     fun items(now: LocalDateTime): List<Item> {
@@ -325,7 +324,7 @@ class Db(context: Context, name: String?) : SQLiteOpenHelper(context, name, null
         return id
     }
 
-    /** Its finished tasks move to the past tasks, the active ones are hidden. */
+    /** Its active tasks are hidden, the finished ones stay in the history. */
     fun deleteThread(id: Long, now: LocalDateTime) = setDeletedAt("thread", id, now)
 
     /** Keeps the block's threads. */

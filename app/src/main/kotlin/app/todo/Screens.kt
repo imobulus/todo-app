@@ -675,7 +675,7 @@ private fun TickText(text: String, done: Boolean, bold: Boolean = false) {
     )
 }
 
-/** One line of icons: when it notifies and on which days, leaving out what is the same in [block], then [finished] and the next date. */
+/** One line of icons: when it notifies and on which days, leaving out what is the same in [block], then how the [finished] task ended. */
 @Composable
 private fun ScheduleLine(schedule: Schedule, block: Schedule? = null, finished: Task? = null) {
     val showDays = block == null || !schedule.sameDays(block, LocalDate.now())
@@ -707,10 +707,7 @@ private fun ScheduleLine(schedule: Schedule, block: Schedule? = null, finished: 
                 IconText(R.drawable.ic_calendar, "On day", "${schedule.start.dayOfMonth}")
             }
         }
-        if (finished != null) {
-            StateText(finished.state, "")
-            schedule.nextAfter(finished.date)?.let { IconText(R.drawable.ic_next, "Next on", it.format(dateFormat)) }
-        }
+        if (finished != null) StateText(finished.state, "")
     }
 }
 
@@ -790,7 +787,7 @@ fun AllScreen(cross: () -> Float, go: (Screen) -> Unit) {
     val blocks = remember(version) { db.blocks() }
     val threads = remember(version) { db.threads() }
     val finished = remember(version) { db.finishedByThread() }
-    val past = remember(version) { db.pastTasks() }
+    val past = remember(version) { db.history() }
     val deletions = remember(version) { db.deletions() }
     val drag = remember { BlockDrag(db) { refresh(context) } }.apply { order = blocks.map { it.id } }
     var viewing by remember { mutableStateOf<Task?>(null) }

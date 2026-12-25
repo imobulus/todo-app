@@ -87,7 +87,7 @@ class DbTest {
         assertEquals(1, db.threads().size)
         db.generate(at("2026-03-02T04:00"))
         assertEquals(emptyList<TaskThread>(), db.threads())
-        assertEquals(listOf(item.task.id), db.pastTasks().map { it.id })
+        assertEquals(listOf(item.task.id), db.history().map { it.id })
     }
 
     @Test fun movingSingleTaskWithdrawsItUntilTheNewDay() {
@@ -125,7 +125,7 @@ class DbTest {
         db.generate(at("2026-01-05T08:00"))
         db.generate(at("2026-01-06T09:00"))
         db.deleteThread(t.id, at("2026-01-07T12:00"))
-        assertEquals(listOf(State.MISSED), db.pastTasks().map { it.state })
+        assertEquals(listOf(State.MISSED), db.history().map { it.state })
         assertEquals(emptyList<Item>(), db.items(at("2026-01-06T09:00")).filter { !it.done })
     }
 
@@ -236,7 +236,7 @@ class DbTest {
         db.setState(listOf(db.tasksOf(id).first().id), State.DONE, at("2026-01-09T08:00"))
         db.generate(at("2026-01-10T08:00"))
         assertEquals(emptyList<TaskThread>(), db.threads())
-        assertEquals(3, db.pastTasks().size)
+        assertEquals(3, db.history().size)
     }
 
     @Test fun upgradesOneTimeThreadsWithSeveralTimes() {
@@ -277,13 +277,13 @@ class DbTest {
         db.generate(at("2026-01-05T22:00")) // nothing is missed or generated while it is deleted
         assertEquals(listOf("5 09:00 ACTIVE", "5 21:00 DONE"), slots(t.id))
         assertEquals(listOf(State.DONE), db.items(now).map { it.task.state })
-        assertEquals(1, db.pastTasks().size)
+        assertEquals(1, db.history().size)
         assertEquals(Deletion(t.id, "t", false, now), db.deletions().single())
 
         db.restore(db.deletions().single())
         db.generate(at("2026-01-06T04:00"))
         assertEquals(listOf("5 09:00 MISSED", "5 21:00 DONE", "6 09:00 ACTIVE", "6 21:00 ACTIVE"), slots(t.id))
-        assertEquals(0, db.pastTasks().size)
+        assertEquals(listOf(State.MISSED, State.DONE), db.history().map { it.state })
     }
 
     @Test fun changingBlockScheduleMovesMatchingThreads() {
@@ -338,7 +338,7 @@ class DbTest {
             assertEquals(upgraded.threads().first().schedule, upgraded.blocks().last().schedule)
             assertEquals("ok 21:00", upgraded.tasksOf(7).single().let { "${it.comment} ${it.time}" })
             upgraded.deleteThread(7, at("2026-01-07T12:00")) // foreign keys must be back on
-            assertEquals(1, upgraded.pastTasks().size)
+            assertEquals(1, upgraded.history().size)
         }
     }
 
@@ -368,7 +368,7 @@ class DbTest {
                 assertEquals("Floss 2026-01-06 ACTIVE", "${new.name} ${new.date} ${new.state}")
                 assertEquals("Floss 2026-01-05 SKIPPED ill 2026-01-05T12:00", "${past.name} ${past.date} ${past.state} ${past.comment} ${past.changedAt}")
                 upgraded.deleteThread(7, at("2026-01-07T12:00")) // the foreign keys must have survived the rename
-                assertEquals(1, upgraded.pastTasks().size)
+                assertEquals(1, upgraded.history().size)
             }
         }
     }
