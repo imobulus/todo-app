@@ -232,7 +232,7 @@ fun CurrentScreen(cross: () -> Float, openedAt: LocalDateTime, notificationsOn: 
 
     Scaffold(
         topBar = {
-            TopAppBar({}, actions = { MenuButton(cross, "All tasks") { go(Screen.All) } })
+            Header({ Text(now.format(dateFormat)) }) { MenuButton(cross, "All tasks") { go(Screen.All) } }
         },
         floatingActionButton = {
             AddButton { go(Screen.EditThread(TaskThread(name = "", schedule = onceAt(LocalDateTime.now())), null, Screen.Current)) }
@@ -321,6 +321,14 @@ fun CurrentScreen(cross: () -> Float, openedAt: LocalDateTime, notificationsOn: 
     }
     viewing?.let { TaskDialog(it) { viewing = null } }
 }
+
+/** The top bar, on a light background that sets it off from the list. */
+@Composable
+private fun Header(title: @Composable () -> Unit = {}, navigationIcon: @Composable () -> Unit = {}, actions: @Composable RowScope.() -> Unit) =
+    TopAppBar(
+        title, navigationIcon = navigationIcon, actions = actions,
+        colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+    )
 
 @Composable
 private fun GreyButton(icon: Int, label: String, onClick: () -> Unit) =
@@ -683,7 +691,7 @@ fun AllScreen(cross: () -> Float, go: (Screen) -> Unit) {
 
     Scaffold(
         topBar = {
-            TopAppBar({ Text("All tasks") }, actions = { MenuButton(cross, "Back to current tasks") { go(Screen.Current) } })
+            Header({ Text("All tasks") }) { MenuButton(cross, "Back to current tasks") { go(Screen.Current) } }
         },
         floatingActionButton = {
             AddButton { go(Screen.EditThread(TaskThread(name = "", schedule = onceAt(LocalDateTime.now())), null, Screen.All)) }
@@ -852,8 +860,7 @@ private fun EditWindow(
     BackHandler(onBack = back)
     Scaffold(
         topBar = {
-            TopAppBar(
-                {},
+            Header(
                 navigationIcon = { IconButton(back) { Icon(painterResource(R.drawable.ic_back), "Back") } },
                 actions = { if (onDelete != null) TrashButton("Delete") { deleting = true } },
             )

@@ -5,7 +5,9 @@ import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -142,7 +144,10 @@ fun DragList(drag: BlockDrag, padding: PaddingValues, content: LazyListScope.() 
             )
         },
     ) {
-        LazyColumn(Modifier.fillMaxSize().imePadding(), list, padding, userScrollEnabled = drag.dragged == null, content = content)
+        LazyColumn(Modifier.fillMaxSize().imePadding(), list, padding, userScrollEnabled = drag.dragged == null) {
+            item { Spacer(Modifier.height(8.dp)) } // sets the first row off from the header
+            content()
+        }
         drag.dragged?.let { item ->
             val lift = with(density) { Offset(-24.dp.toPx(), -56.dp.toPx()) }
             Surface(
