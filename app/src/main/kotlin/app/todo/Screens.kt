@@ -191,7 +191,7 @@ fun CurrentScreen(cross: () -> Float, openedAt: LocalDateTime, notificationsOn: 
 
     /** What lies over the end of a row: options after a tick, actions after a tap. So neither changes the row's height. */
     @Composable
-    fun RowEnd(optionKeys: Set<Long>?, showActions: Boolean, deleting: Boolean, content: @Composable RowScope.() -> Unit) = Row {
+    fun RowEnd(optionKeys: Set<Long>?, showActions: Boolean, deleting: Boolean, modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) = Row(modifier) {
         // Keeps the buttons filled in while they fade out.
         var lastKeys by remember { mutableStateOf(emptySet<Long>()) }
         if (optionKeys != null) lastKeys = optionKeys
@@ -201,7 +201,7 @@ fun CurrentScreen(cross: () -> Float, openedAt: LocalDateTime, notificationsOn: 
     }
 
     @Composable
-    fun ItemRow(item: Item, time: Boolean = false) = Deletable({
+    fun ItemRow(item: Item, inBlock: Boolean = false, time: Boolean = false) = Deletable({
         item.thread?.let { db.deleteThread(it.id, LocalDateTime.now()) }
         afterDelete(context)
     }) { deleting, delete ->
@@ -210,20 +210,25 @@ fun CurrentScreen(cross: () -> Float, openedAt: LocalDateTime, notificationsOn: 
             contentAlignment = Alignment.CenterEnd,
         ) {
             val row = "task ${item.task.id}"
-            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+            val box = @Composable {
                 Checkbox(
                     item.done, { if (it) tick(listOf(item)) else untick(setOf(item.task.id)) },
                     Modifier.semantics { contentDescription = item.task.name },
                     enabled = !item.done || item.thread != null, // without a thread there is no going back to active
                 )
-                Column(Modifier.weight(1f).showsActions { actions.show(row) }.padding(vertical = 8.dp)) {
+            }
+            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (leftHanded) box()
+                val start = if (leftHanded) 0.dp else if (inBlock) FOLD_WIDTH + TASK_INDENT - 8.dp else FOLD_WIDTH - 8.dp // the row has 8 dp
+                Column(Modifier.weight(1f).showsActions { actions.show(row) }.padding(start = start, top = 8.dp, bottom = 8.dp)) {
                     TickText(item.task.name, item.done)
                     val note = listOf(if (time) "${item.task.time}" else "", item.task.comment).filter { it.isNotEmpty() }.joinToString("  ")
                     // The list of finished tasks also says how they ended.
                     if (item in finished) StateText(item.task.state, item.task.note("", items.map { it.task })) else if (note.isNotEmpty()) SmallGreyText(note)
                 }
+                if (!leftHanded) box()
             }
-            RowEnd(options.find { it == setOf(item.task.id) }, actions.row == row, deleting) {
+            RowEnd(options.find { it == setOf(item.task.id) }, actions.row == row, deleting, Modifier.padding(end = if (leftHanded) 0.dp else 48.dp)) {
                 if (item.thread != null) GreyButton(R.drawable.ic_trash, "Delete", onClick = delete)
                 GreyButton(R.drawable.ic_change, "Edit") { open(item) }
             }
@@ -243,11 +248,14 @@ fun CurrentScreen(cross: () -> Float, openedAt: LocalDateTime, notificationsOn: 
 
     Scaffold(
         topBar = {
-            Header({ Text(now.format(dateFormat)) }) { MenuButton(cross, "All tasks") { go(Screen.All) } }
+            Header({ Text(now.format(dateFormat)) }) { SettingsButton { go(Screen.Settings(Screen.Current)) } }
         },
         floatingActionButton = {
-            AddButton { go(Screen.EditThread(TaskThread(name = "", schedule = onceAt(LocalDateTime.now())), null, Screen.Current)) }
+            MainButtons(cross, "All tasks", { go(Screen.All) }) {
+                go(Screen.EditThread(TaskThread(name = "", schedule = onceAt(LocalDateTime.now())), null, Screen.Current))
+            }
         },
+        floatingActionButtonPosition = if (leftHanded) FabPosition.Start else FabPosition.End,
     ) { padding ->
         DragList(drag, padding) {
             if (!notificationsOn) item {
@@ -284,8 +292,12 @@ fun CurrentScreen(cross: () -> Float, openedAt: LocalDateTime, notificationsOn: 
                             }
                         }
                     }
-                    AnimatedVisibility(block.id !in foldedToday) { Column { group.forEach { key(it.task.id) { ItemRow(it) } } } }
-                    if (adding == block.id) TaskNameField({ adding = null }) { add(it, block) }
+                    Column(if (leftHanded) Modifier else Modifier.sectionLine()) {
+                        AnimatedVisibility(block.id !in foldedToday) {
+                            Column { group.forEach { key(it.task.id) { ItemRow(it, inBlock = true) } } }
+                        }
+                        if (adding == block.id) TaskNameField({ adding = null }) { add(it, block) }
+                    }
                 }
             }
             if (adding == NEW_BLOCK) item(key = "new block") {
@@ -331,7 +343,7 @@ fun CurrentScreen(cross: () -> Float, openedAt: LocalDateTime, notificationsOn: 
 
 /** The top bar, on a light background that sets it off from the list. */
 @Composable
-private fun Header(title: @Composable () -> Unit = {}, navigationIcon: @Composable () -> Unit = {}, actions: @Composable RowScope.() -> Unit) =
+fun Header(title: @Composable () -> Unit = {}, navigationIcon: @Composable () -> Unit = {}, actions: @Composable RowScope.() -> Unit = {}) =
     TopAppBar(
         title, navigationIcon = navigationIcon, actions = actions,
         colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
@@ -511,13 +523,13 @@ private fun AddBlockButton(onClick: () -> Unit) = IconButton(onClick) {
     Icon(painterResource(R.drawable.ic_add), "Add block", Modifier.size(18.dp), tint = MaterialTheme.colorScheme.outline)
 }
 
-/** A task being named, after the outline of its checkbox. */
+/** A task being named, where its name will be. */
 @Composable
 private fun TaskNameField(onCancel: () -> Unit, onSave: (String) -> Unit) =
-    Row(Modifier.fillMaxWidth().padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+    if (leftHanded) Row(Modifier.fillMaxWidth().padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Checkbox(false, null, Modifier.size(48.dp), enabled = false)
         NameField("Task name", bold = false, onCancel, onSave = onSave)
-    }
+    } else NameField("Task name", bold = false, onCancel, Modifier.padding(start = FOLD_WIDTH + TASK_INDENT), onSave)
 
 private fun State.label() = name.lowercase().replaceFirstChar(Char::uppercase)
 
@@ -605,13 +617,24 @@ private fun TaskDialog(task: Task, onClose: () -> Unit) {
     )
 }
 
+/** The two big buttons in the corner of the thumb, "add" outermost. */
 @Composable
-private fun AddButton(onClick: () -> Unit) = FloatingActionButton(onClick) { Icon(painterResource(R.drawable.ic_add), "Add task") }
+private fun MainButtons(cross: () -> Float, menuLabel: String, onMenu: () -> Unit, onAdd: () -> Unit) {
+    val add = @Composable { FloatingActionButton(onAdd) { Icon(painterResource(R.drawable.ic_add), "Add task") } }
+    Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        if (leftHanded) add()
+        MenuButton(cross, menuLabel, onMenu)
+        if (!leftHanded) add()
+    }
+}
+
+@Composable
+private fun SettingsButton(onClick: () -> Unit) = GreyButton(R.drawable.ic_settings, "Settings", onClick = onClick)
 
 /** Three vertical lines when [cross] is 0, a cross when it is 1. */
 @Composable
 private fun MenuButton(cross: () -> Float, label: String, onClick: () -> Unit) =
-    IconButton(onClick, Modifier.semantics { contentDescription = label }) {
+    FloatingActionButton(onClick, Modifier.semantics { contentDescription = label }, containerColor = MaterialTheme.colorScheme.surfaceContainerHigh) {
         val color = LocalContentColor.current
         Canvas(Modifier.size(24.dp)) {
             val half = 8.dp.toPx()
@@ -706,7 +729,7 @@ private fun DayOfWeek.short() = getDisplayName(TextStyle.SHORT, Locale.ENGLISH)
 /** Where the titles of blocks start, after the triangles. */
 private val FOLD_WIDTH = 36.dp
 
-/** How much further in than blocks the tasks start in "All tasks". ListItem brings 16 dp of its own. */
+/** How much further in than blocks their tasks start. ListItem brings 16 dp of its own. */
 private val TASK_INDENT = 12.dp
 
 private const val PAST_TASKS = -2L
@@ -789,11 +812,14 @@ fun AllScreen(cross: () -> Float, go: (Screen) -> Unit) {
 
     Scaffold(
         topBar = {
-            Header({ Text("All tasks") }) { MenuButton(cross, "Back to current tasks") { go(Screen.Current) } }
+            Header({ Text("All tasks") }) { SettingsButton { go(Screen.Settings(Screen.All)) } }
         },
         floatingActionButton = {
-            AddButton { go(Screen.EditThread(TaskThread(name = "", schedule = onceAt(LocalDateTime.now())), null, Screen.All)) }
+            MainButtons(cross, "Back to current tasks", { go(Screen.Current) }) {
+                go(Screen.EditThread(TaskThread(name = "", schedule = onceAt(LocalDateTime.now())), null, Screen.All))
+            }
         },
+        floatingActionButtonPosition = if (leftHanded) FabPosition.Start else FabPosition.End,
     ) { padding ->
         DragList(drag, padding) {
             item(key = NO_BLOCK) {

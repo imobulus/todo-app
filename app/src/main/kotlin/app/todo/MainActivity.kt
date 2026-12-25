@@ -26,6 +26,7 @@ sealed interface Screen {
 
     data object Current : Screen
     data object All : Screen
+    data class Settings(override val back: Screen) : Screen
     data class EditThread(val thread: TaskThread, val task: Task?, override val back: Screen) : Screen
     data class EditBlock(val block: Block, override val back: Screen) : Screen
 }
@@ -39,6 +40,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        loadSettings(this)
         if (Build.VERSION.SDK_INT >= 33 && savedInstanceState == null) askPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         setContent {
             MaterialTheme(if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()) {
@@ -48,6 +50,7 @@ class MainActivity : ComponentActivity() {
                 when (val s = screen) {
                     Screen.Current -> CurrentScreen({ cross }, openedAt, notificationsOn, ::openNotificationSettings) { screen = it }
                     Screen.All -> AllScreen({ cross }) { screen = it }
+                    is Screen.Settings -> SettingsScreen { screen = s.back }
                     is Screen.EditThread -> EditThreadScreen(s.thread, s.task) { screen = s.back }
                     is Screen.EditBlock -> EditBlockScreen(s.block) { screen = s.back }
                 }
