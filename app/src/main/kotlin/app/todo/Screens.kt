@@ -261,7 +261,7 @@ fun CurrentScreen(cross: () -> Float, openedAt: LocalDateTime, notificationsOn: 
                         Modifier.dragRow(drag, Dragged(block.id, isBlock = true), block.name).fillMaxWidth().padding(end = 8.dp),
                         contentAlignment = Alignment.CenterEnd,
                     ) {
-                        BlockTitle(block, done, foldedToday.takeIf { group.isNotEmpty() }) { actions.show(block.id) }
+                        BlockTitle(block, done, dim = group.isEmpty(), foldedToday) { actions.show(block.id) }
                         RowEnd(options.find { it.size > 1 && keys.containsAll(it) }, actions.row == block.id) {
                             if (group.isNotEmpty()) GreyToggle(R.drawable.ic_check, "Whole block done", done) {
                                 if (it) tick(group) else untick(keys)
@@ -358,27 +358,24 @@ private fun FadingButtons(visible: Boolean, exit: ExitTransition = SLOW_FADE, co
 private fun Modifier.showsActions(onClick: () -> Unit) =
     clickable(interactionSource = null, indication = null, onClickLabel = "Show actions", onClick = onClick)
 
-/**
- * A tap on the left two thirds folds the block, one on the right third shows its actions.
- * Without [folded] there is nothing to fold: the title is grey and all of it shows the actions.
- */
+/** A tap on the left two thirds folds the block, one on the right third shows its actions. */
 @Composable
 private fun BlockTitle(
-    block: Block, done: Boolean, folded: MutableSet<Long>?, subtitle: (@Composable () -> Unit)? = null, onActions: () -> Unit,
+    block: Block, done: Boolean, dim: Boolean, folded: MutableSet<Long>, subtitle: (@Composable () -> Unit)? = null, onActions: () -> Unit,
 ) = Box {
     // Behind the texts, which let taps through, because screen readers skip what is covered.
     Row(Modifier.matchParentSize()) {
-        if (folded != null) Box(Modifier.weight(2f).fillMaxHeight().folds(block.id, "Tasks in ${block.name}", folded))
+        Box(Modifier.weight(2f).fillMaxHeight().folds(block.id, "Tasks in ${block.name}", folded))
         Box(Modifier.weight(1f).fillMaxHeight().showsActions(onActions).semantics { contentDescription = "Actions for ${block.name}" })
     }
     Row(verticalAlignment = if (subtitle == null) Alignment.CenterVertically else Alignment.Top) {
-        if (folded != null) FoldIcon(block.id !in folded) else Spacer(Modifier.width(FOLD_WIDTH))
+        FoldIcon(block.id !in folded)
         Column(
             Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(end = 8.dp, top = 8.dp, bottom = 8.dp),
             verticalArrangement = Arrangement.Center,
         ) {
-            CompositionLocalProvider(LocalContentColor provides if (folded == null) MaterialTheme.colorScheme.outline else LocalContentColor.current) {
-                TickText(block.name, done, bold = folded != null)
+            CompositionLocalProvider(LocalContentColor provides if (dim) MaterialTheme.colorScheme.outline else LocalContentColor.current) {
+                TickText(block.name, done, bold = !dim)
             }
             subtitle?.invoke()
         }
@@ -758,7 +755,7 @@ fun AllScreen(cross: () -> Float, go: (Screen) -> Unit) {
                         Modifier.dragRow(drag, Dragged(block.id, isBlock = true), block.name).fillMaxWidth().padding(end = 8.dp),
                         contentAlignment = Alignment.CenterEnd,
                     ) {
-                        BlockTitle(block, done = false, folded, { ScheduleLine(block.schedule) }) { actions.show(block.id) }
+                        BlockTitle(block, done = false, dim = false, folded, { ScheduleLine(block.schedule) }) { actions.show(block.id) }
                         FadingButtons(actions.row == block.id) {
                             GreyButton(R.drawable.ic_change, "Edit block") { go(Screen.EditBlock(block, Screen.All)) }
                             GreyButton(R.drawable.ic_add, "Add task to ${block.name}") {
