@@ -310,7 +310,7 @@ fun CurrentScreen(cross: () -> Float, openedAt: LocalDateTime, notificationsOn: 
         val commented = items.filter { it.task.id in keys }
         TextDialog(
             commented.singleOrNull()?.task?.name ?: commented.firstOrNull()?.block?.name.orEmpty(),
-            commented.firstOrNull()?.task?.comment.orEmpty(), "Add comment", { commenting = null },
+            commented.firstOrNull()?.task?.comment.orEmpty(), "Comment", { commenting = null },
         ) {
             db.setComment(keys, it)
             taps++
@@ -384,18 +384,23 @@ private fun TrashButton(label: String, onClick: () -> Unit) = IconButton(onClick
     Icon(painterResource(R.drawable.ic_trash), label, tint = MaterialTheme.colorScheme.error)
 }
 
+/** A text field whose [hint] is much fainter than real text and goes away once there is some. */
+@Composable
+private fun HintField(text: String, onText: (String) -> Unit, hint: String) = OutlinedTextField(
+    text, onText, Modifier.fillMaxWidth().semantics { contentDescription = hint },
+    placeholder = { Text(hint, color = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)) },
+    keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences),
+)
+
 /** A titled text field with back and checkmark buttons. */
 @Composable
-private fun TextDialog(title: String, initial: String, placeholder: String, onClose: () -> Unit, onSave: (String) -> Unit) {
+private fun TextDialog(title: String, initial: String, hint: String, onClose: () -> Unit, onSave: (String) -> Unit) {
     var text by remember { mutableStateOf(initial) }
     AlertDialog(
         onDismissRequest = onClose,
         title = { Text(title) },
         text = {
-            OutlinedTextField(
-                text, { text = it }, Modifier.fillMaxWidth(), placeholder = { Text(placeholder) },
-                keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences),
-            )
+            HintField(text, { text = it }, hint)
         },
         confirmButton = { DialogButtons(onClose, { onSave(text.trim()) }) },
     )
@@ -479,11 +484,7 @@ private fun TaskFields(
         }
         Text(state.label(), Modifier.padding(start = 8.dp), style = MaterialTheme.typography.bodyMedium)
     }
-    OutlinedTextField(
-        comment, onComment, Modifier.fillMaxWidth(), placeholder = { Text("Add comment") },
-        leadingIcon = { Icon(painterResource(R.drawable.ic_edit), null, Modifier.size(20.dp)) },
-        keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences),
-    )
+    HintField(comment, onComment, "Comment")
     IconText(R.drawable.ic_add, "Created", task.createdAt.format(momentFormat))
     IconText(R.drawable.ic_history, "State changed", task.changedAt.format(momentFormat))
 }
@@ -736,10 +737,7 @@ private fun EditWindow(
             Modifier.padding(padding).imePadding().verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            OutlinedTextField(
-                name, onName, Modifier.fillMaxWidth(), label = { Text("Name") },
-                keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences),
-            )
+            HintField(name, onName, "Name")
             content()
         }
     }
