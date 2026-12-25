@@ -52,7 +52,6 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import java.time.DayOfWeek
 import java.time.Instant
@@ -70,9 +69,6 @@ private const val ACTIONS_MILLIS = 2000L
 
 /** Where the title of a new block is typed, as opposed to that of a new task in a block. */
 private const val NEW_BLOCK = -1L
-
-/** Lines up block titles with the checkboxes of tasks. */
-private val TITLE_START = 22.dp
 
 private val dateFormat = DateTimeFormatter.ofPattern("EEE d MMM", Locale.ENGLISH)
 private val dateYearFormat = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH)
@@ -264,22 +260,29 @@ fun CurrentScreen(cross: () -> Float, openedAt: LocalDateTime, notificationsOn: 
                         Modifier.dragRow(drag, Dragged(block.id, isBlock = true), block.name).fillMaxWidth().padding(end = 8.dp),
                         contentAlignment = Alignment.CenterEnd,
                     ) {
-                        BlockTitle(block, done, dim = group.isEmpty()) { actions.show(block.id) }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (group.isEmpty()) Spacer(Modifier.width(FOLD_WIDTH))
+                            else FoldTriangle(block.id, "Tasks in ${block.name}", foldedToday)
+                            BlockTitle(block, done, dim = group.isEmpty()) { actions.show(block.id) }
+                        }
                         RowEnd(options.find { it.size > 1 && keys.containsAll(it) }, actions.row == block.id) {
                             if (group.isNotEmpty()) GreyToggle(R.drawable.ic_check, "Whole block done", done) {
                                 if (it) tick(group) else untick(keys)
                                 actions.show(null)
                             }
                             GreyButton(R.drawable.ic_change, "Edit block") { go(Screen.EditBlock(block, Screen.Current)) }
-                            GreyButton(R.drawable.ic_add, "Add task to ${block.name}") { adding = block.id }
+                            GreyButton(R.drawable.ic_add, "Add task to ${block.name}") {
+                                foldedToday -= block.id
+                                adding = block.id
+                            }
                         }
                     }
-                    group.forEach { ItemRow(it) }
+                    AnimatedVisibility(block.id !in foldedToday) { Column { group.forEach { ItemRow(it) } } }
                     if (adding == block.id) TaskNameField({ adding = null }) { add(it, block) }
                 }
             }
             if (adding == NEW_BLOCK) item(key = "new block") {
-                NewBlockField(TITLE_START) { adding = null }
+                NewBlockField { adding = null }
             }
             item(key = "drawers") {
                 Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -352,10 +355,10 @@ private fun Modifier.showsActions(onClick: () -> Unit) =
 
 @Composable
 private fun BlockTitle(
-    block: Block, done: Boolean, dim: Boolean, start: Dp = TITLE_START, subtitle: @Composable () -> Unit = {}, onClick: () -> Unit,
+    block: Block, done: Boolean, dim: Boolean, subtitle: @Composable () -> Unit = {}, onClick: () -> Unit,
 ) = Column(
     Modifier.fillMaxWidth().heightIn(min = 48.dp).showsActions(onClick)
-        .padding(start = start, end = 8.dp, top = 8.dp, bottom = 8.dp),
+        .padding(end = 8.dp, top = 8.dp, bottom = 8.dp),
     verticalArrangement = Arrangement.Center,
 ) {
     CompositionLocalProvider(LocalContentColor provides if (dim) MaterialTheme.colorScheme.outline else LocalContentColor.current) {
@@ -429,9 +432,9 @@ private fun NameField(label: String, bold: Boolean, onCancel: () -> Unit, modifi
 
 /** Adds the block that is typed into it. */
 @Composable
-private fun NewBlockField(start: Dp, onClose: () -> Unit) {
+private fun NewBlockField(onClose: () -> Unit) {
     val context = LocalContext.current
-    NameField("Block name", bold = true, onClose, Modifier.padding(start = start)) {
+    NameField("Block name", bold = true, onClose, Modifier.padding(start = FOLD_WIDTH)) {
         if (it.isNotEmpty()) Db.get(context).save(Block(name = it, schedule = onceAt(LocalDateTime.now())), LocalDateTime.now())
         onClose()
         refresh(context)
@@ -614,7 +617,7 @@ private fun ScheduleLine(schedule: Schedule, block: Schedule? = null, finished: 
 
 private fun DayOfWeek.short() = getDisplayName(TextStyle.SHORT, Locale.ENGLISH)
 
-/** In "All tasks", where the titles start, after the triangles. */
+/** Where the titles of blocks start, after the triangles. */
 private val FOLD_WIDTH = 36.dp
 
 /** How much further in than blocks the tasks start in "All tasks". ListItem brings 16 dp of its own. */
@@ -625,9 +628,12 @@ private const val PAST_TASKS = -2L
 /** Blocks, NO_BLOCK and PAST_TASKS that are folded in "All tasks". Out here so that it outlasts a visit to another screen. */
 private val folded = mutableStateSetOf(PAST_TASKS)
 
+/** Blocks that are folded in the current tasks. */
+private val foldedToday = mutableStateSetOf<Long>()
+
 /** Folds and unfolds a section. */
 @Composable
-private fun FoldTriangle(section: Long, label: String) {
+private fun FoldTriangle(section: Long, label: String, folded: MutableSet<Long>) {
     val open = section !in folded
     val turn by animateFloatAsState(if (open) 0f else -90f)
     Box(
@@ -687,7 +693,7 @@ fun AllScreen(cross: () -> Float, go: (Screen) -> Unit) {
             item(key = NO_BLOCK) {
                 Column(Modifier.fillMaxWidth().heightIn(min = 24.dp).dropTarget(drag, NO_BLOCK)) {
                     val group = threads.filter { it.blockId == null }
-                    if (group.isNotEmpty()) FoldTriangle(NO_BLOCK, "Tasks without a block")
+                    if (group.isNotEmpty()) FoldTriangle(NO_BLOCK, "Tasks without a block", folded)
                     AnimatedVisibility(NO_BLOCK !in folded) { Column(Modifier.sectionLine()) { group.forEach { ThreadRow(it) } } }
                 }
             }
@@ -698,8 +704,8 @@ fun AllScreen(cross: () -> Float, go: (Screen) -> Unit) {
                         contentAlignment = Alignment.CenterEnd,
                     ) {
                         Row {
-                            FoldTriangle(block.id, "Tasks in ${block.name}")
-                            BlockTitle(block, done = false, dim = false, start = 0.dp, { ScheduleLine(block.schedule) }) { actions.show(block.id) }
+                            FoldTriangle(block.id, "Tasks in ${block.name}", folded)
+                            BlockTitle(block, done = false, dim = false, { ScheduleLine(block.schedule) }) { actions.show(block.id) }
                         }
                         FadingButtons(actions.row == block.id) {
                             GreyButton(R.drawable.ic_change, "Edit block") { go(Screen.EditBlock(block, Screen.All)) }
@@ -719,10 +725,10 @@ fun AllScreen(cross: () -> Float, go: (Screen) -> Unit) {
                     }
                 }
             }
-            if (adding == NEW_BLOCK) item(key = "new block") { NewBlockField(FOLD_WIDTH) { adding = null } }
+            if (adding == NEW_BLOCK) item(key = "new block") { NewBlockField { adding = null } }
             item(key = "past") {
                 Row(Modifier.padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    FoldTriangle(PAST_TASKS, "Past tasks")
+                    FoldTriangle(PAST_TASKS, "Past tasks", folded)
                     Icon(painterResource(R.drawable.ic_history), null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.outline)
                     HorizontalDivider(Modifier.weight(1f).padding(start = 12.dp), color = MaterialTheme.colorScheme.outline)
                     AddBlockButton { adding = NEW_BLOCK }
