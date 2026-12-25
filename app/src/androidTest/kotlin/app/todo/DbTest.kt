@@ -268,6 +268,15 @@ class DbTest {
         assertEquals(emptyList<Deletion>(), db.deletions())
     }
 
+    @Test fun lateTicksStayListedAfterTheDayBegins() {
+        val t = add(Repeat.DAYS, times = listOf(LocalTime.of(21, 0)))
+        db.generate(at("2026-01-05T21:00"))
+        db.setState(listOf(db.tasksOf(t.id).single().id), State.DONE, at("2026-01-06T03:10"))
+        db.generate(at("2026-01-06T04:00"))
+        assertEquals(listOf(State.DONE, State.ACTIVE), db.items(at("2026-01-06T04:00")).map { it.task.state })
+        assertEquals(listOf(State.ACTIVE), db.items(at("2026-01-07T04:00")).map { it.task.state })
+    }
+
     @Test fun deletedThreadCanBeRestored() {
         val t = add(Repeat.DAYS, times = twice)
         val now = at("2026-01-05T12:00")

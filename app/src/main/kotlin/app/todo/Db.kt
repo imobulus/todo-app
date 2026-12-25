@@ -187,14 +187,14 @@ class Db(context: Context, name: String?) : SQLiteOpenHelper(context, name, null
     // shortcut: only the last 1000, load them page by page if older ones are ever missed
     fun history() = query("SELECT $TASK_COLUMNS FROM task WHERE state != 'ACTIVE' ORDER BY changed_at DESC LIMIT 1000", read = ::readTask)
 
-    /** Active tasks, and those whose state changed today. */
+    /** Active tasks, and those whose state changed today or in the hour before, so that a late tick does not vanish at once. */
     fun items(now: LocalDateTime): List<Item> {
         val blocks = blocks().associateBy { it.id }
         val threads = threads().associateBy { it.id }
         return query(
             "SELECT $TASK_COLUMNS, thread_id, $REPLACED FROM task " +
                 "WHERE state = 'ACTIVE' AND NOT $DELETED OR state != 'ACTIVE' AND changed_at >= ? ORDER BY thread_id, id",
-            now, dayStart(now),
+            now, dayStart(now).minusHours(1),
         ) {
             val task = readTask(it)
             val replaced = it.getInt(9) == 1

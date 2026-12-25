@@ -152,7 +152,8 @@ fun CurrentScreen(cross: () -> Float, openedAt: LocalDateTime, notificationsOn: 
     }
     // A task ticked before its time was upcoming then, and stays there.
     val (upcoming, current) = inPlace.partition { it.due > if (it.done) it.task.changedAt else now }
-    val finished = items.filter { it.task.state in setOf(State.DONE, State.SKIPPED) && it !in inPlace }
+    // Also those that are still in their place above.
+    val finished = items.filter { it.task.state in setOf(State.DONE, State.SKIPPED) }
         .sortedByDescending { it.task.changedAt }
     var viewing by remember { mutableStateOf<Task?>(null) }
 
@@ -201,15 +202,15 @@ fun CurrentScreen(cross: () -> Float, openedAt: LocalDateTime, notificationsOn: 
     }
 
     @Composable
-    fun ItemRow(item: Item, inBlock: Boolean = false, time: Boolean = false) = Deletable({
+    fun ItemRow(item: Item, inBlock: Boolean = false, time: Boolean = false, inFinished: Boolean = false) = Deletable({
         item.thread?.let { db.deleteThread(it.id, LocalDateTime.now()) }
         afterDelete(context)
     }) { deleting, delete ->
         Box(
-            Modifier.dragRow(drag, item.thread?.let { Dragged(it.id, isBlock = false, item.task.id) }, item.task.name).fillMaxWidth().padding(horizontal = 8.dp),
+            Modifier.dragRow(drag, item.thread?.let { Dragged(it.id, isBlock = false, if (inFinished) -item.task.id else item.task.id) }, item.task.name).fillMaxWidth().padding(horizontal = 8.dp),
             contentAlignment = Alignment.CenterEnd,
         ) {
-            val row = "task ${item.task.id}"
+            val row = "task ${item.task.id} $inFinished"
             val box = @Composable {
                 Checkbox(
                     item.done, { if (it) tick(listOf(item)) else untick(setOf(item.task.id)) },
@@ -224,11 +225,11 @@ fun CurrentScreen(cross: () -> Float, openedAt: LocalDateTime, notificationsOn: 
                     TickText(item.task.name, item.done)
                     val note = listOf(if (time) "${item.task.time}" else "", item.task.comment).filter { it.isNotEmpty() }.joinToString("  ")
                     // The list of finished tasks also says how they ended.
-                    if (item in finished) StateText(item.task.state, item.task.note("", items.map { it.task })) else if (note.isNotEmpty()) SmallGreyText(note)
+                    if (inFinished) StateText(item.task.state, item.task.note("", items.map { it.task })) else if (note.isNotEmpty()) SmallGreyText(note)
                 }
                 if (!leftHanded) box()
             }
-            RowEnd(options.find { it == setOf(item.task.id) }, actions.row == row, deleting, Modifier.padding(end = if (leftHanded) 0.dp else 48.dp)) {
+            RowEnd(options.find { it == setOf(item.task.id) && !inFinished }, actions.row == row, deleting, Modifier.padding(end = if (leftHanded) 0.dp else 48.dp)) {
                 if (item.thread != null) GreyButton(R.drawable.ic_trash, "Delete", onClick = delete)
                 GreyButton(R.drawable.ic_change, "Edit") { open(item) }
             }
@@ -321,7 +322,7 @@ fun CurrentScreen(cross: () -> Float, openedAt: LocalDateTime, notificationsOn: 
                 }
             }
             if (drawer == Drawer.UPCOMING) items(upcoming, key = { "upcoming ${it.task.id}" }) { ItemRow(it, time = true) }
-            if (drawer == Drawer.FINISHED) items(finished, key = { "finished ${it.task.id}" }) { ItemRow(it) }
+            if (drawer == Drawer.FINISHED) items(finished, key = { "finished ${it.task.id}" }) { ItemRow(it, inFinished = true) }
             item { Spacer(Modifier.height(88.dp)) } // keeps the last row clear of the button
         }
     }
