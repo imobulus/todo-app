@@ -10,8 +10,8 @@ android {
         applicationId = "app.todo"
         minSdk = 26
         targetSdk = 36
-        versionCode = 41
-        versionName = "6.7"
+        versionCode = 42
+        versionName = "6.7.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildFeatures { compose = true }

@@ -466,9 +466,10 @@ private fun TrashButton(label: String, onClick: () -> Unit) = IconButton(onClick
 
 /** A text field whose [hint] is much fainter than real text and goes away once there is some. */
 @Composable
-private fun HintField(text: String, onText: (String) -> Unit, hint: String, trailingIcon: (@Composable () -> Unit)? = null) = OutlinedTextField(
+private fun HintField(text: String, onText: (String) -> Unit, hint: String, icon: Int? = null, iconLabel: String? = null) = OutlinedTextField(
     text, onText, Modifier.fillMaxWidth().semantics { contentDescription = hint },
-    placeholder = { Text(hint, color = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)) }, trailingIcon = trailingIcon,
+    placeholder = { Text(hint, color = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)) },
+    trailingIcon = icon?.let { { Icon(painterResource(it), iconLabel, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.outline) } },
     keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences),
 )
 
@@ -578,7 +579,7 @@ private fun Task.saveChanges(db: Db, state: State, comment: String) {
 /** State and comment of one task. "Active" is offered only while the task has its thread. */
 @Composable
 private fun TaskFields(
-    task: Task, hasThread: Boolean, state: State, onState: (State) -> Unit, comment: String, onComment: (String) -> Unit,
+    task: Task, hasThread: Boolean, state: State, onState: (State) -> Unit, comment: String, synced: Boolean, onComment: (String) -> Unit,
 ) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         State.entries.filter { it != State.ACTIVE || hasThread || task.state == State.ACTIVE }.forEach {
@@ -591,10 +592,10 @@ private fun TaskFields(
         }
         Text(state.label(), Modifier.padding(start = 8.dp), style = MaterialTheme.typography.bodyMedium)
     }
-    val synced = task.commentSynced && comment.isNotEmpty() && comment == task.comment
-    HintField(comment, onComment, stringResource(R.string.comment), if (synced) ({
-        Icon(painterResource(R.drawable.ic_repeat), stringResource(R.string.comment_synced), Modifier.size(20.dp), tint = MaterialTheme.colorScheme.outline)
-    }) else null)
+    HintField(
+        comment, onComment, stringResource(R.string.comment),
+        R.drawable.ic_link.takeIf { synced && comment.isNotEmpty() }, stringResource(R.string.comment_synced),
+    )
     IconText(R.drawable.ic_add, stringResource(R.string.created), task.createdAt.format(momentFormat))
     IconText(R.drawable.ic_history, stringResource(R.string.state_changed), task.changedAt.format(momentFormat))
 }
@@ -620,7 +621,7 @@ private fun TaskDialog(task: Task, onClose: () -> Unit) {
         title = { Text("${task.name}, ${task.date.format(dateFormat)} ${task.time}") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                TaskFields(task, hasThread, state, { state = it }, comment, { comment = it })
+                TaskFields(task, hasThread, state, { state = it }, comment, task.commentSynced && comment == task.comment, { comment = it })
             }
         },
         confirmButton = {
@@ -1265,13 +1266,14 @@ fun EditThreadScreen(original: TaskThread, task: Task?, close: () -> Unit) {
     val draft = remember { ScheduleDraft(original.schedule) }
     var state by remember { mutableStateOf(task?.state ?: State.ACTIVE) }
     var comment by remember { mutableStateOf(task?.comment.orEmpty()) }
+    var synced by remember { mutableStateOf(task?.commentSynced == true) }
     var threadComment by remember { mutableStateOf(original.comment) }
     var viewing by remember { mutableStateOf<Task?>(null) }
 
     EditWindow(
         name, { name = it },
         onSave = {
-            task?.saveChanges(db, state, comment)
+            task?.saveChanges(db, state, if (synced) task.comment else comment) // a synced one follows when the thread is saved
             val edited = original.copy(name = name.trim().ifEmpty { original.name }, schedule = draft.result, comment = threadComment.trim())
             // A new thread without a name is discarded.
             if (edited != original && edited.name.isNotEmpty()) db.save(edited, LocalDateTime.now())
@@ -1285,12 +1287,22 @@ fun EditThreadScreen(original: TaskThread, task: Task?, close: () -> Unit) {
     ) {
         if (task != null) {
             Text("${task.date.format(dateFormat)} ${task.time}", style = MaterialTheme.typography.titleMedium)
-            TaskFields(task, hasThread = true, state, { state = it }, comment, { comment = it })
+            TaskFields(task, hasThread = true, state, { state = it }, comment, synced, {
+                comment = it
+                synced = false
+            })
             HorizontalDivider()
         }
         // The only task of a one-time thread has its own comment above.
         val once = draft.schedule.repeat == Repeat.ONCE
-        if (task == null || !once) HintField(threadComment, { threadComment = it }, stringResource(if (once) R.string.comment else R.string.thread_comment))
+        if (task == null || !once) HintField(
+            threadComment,
+            {
+                threadComment = it
+                if (synced) comment = it
+            },
+            stringResource(if (once) R.string.comment else R.string.thread_comment), R.drawable.ic_repeat.takeIf { !once },
+        )
         ScheduleFields(draft)
         if (history.isNotEmpty()) {
             HistoryLine(HISTORY, stringResource(R.string.history), Modifier.offset(x = (-8).dp)) // the triangle has 8 dp around it
