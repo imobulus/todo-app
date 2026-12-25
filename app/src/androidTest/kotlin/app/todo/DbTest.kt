@@ -124,7 +124,7 @@ class DbTest {
         val t = add(Repeat.DAYS)
         db.generate(at("2026-01-05T08:00"))
         db.generate(at("2026-01-06T09:00"))
-        db.deleteThread(t.id)
+        db.deleteThread(t.id, at("2026-01-07T12:00"))
         assertEquals(listOf(State.MISSED), db.pastTasks().map { it.state })
         assertEquals(emptyList<Item>(), db.items(at("2026-01-06T09:00")).filter { !it.done })
     }
@@ -245,7 +245,8 @@ class DbTest {
         val daily = add(Repeat.DAYS, times = twice)
         db.generate(at("2026-01-05T08:00"))
         db.setState(listOf(db.tasksOf(ticked.id).first().id), State.DONE, at("2026-01-05T08:30"))
-        db.onUpgrade(db.writableDatabase, 6, 7)
+        for (table in listOf("block", "thread")) db.writableDatabase.execSQL("ALTER TABLE $table DROP COLUMN deleted_at")
+        db.onUpgrade(db.writableDatabase, 6, 8)
         assertEquals(listOf("21:00", "09:00", "09:00 21:00"), db.threads().map { it.schedule.times.joinToString(" ") })
         assertEquals(listOf("5 09:00 MISSED", "5 21:00 ACTIVE"), slots(open.id))
         assertEquals(listOf("5 09:00 ACTIVE", "5 21:00 DONE"), slots(ticked.id))
@@ -257,8 +258,32 @@ class DbTest {
         val block = addBlock("b")
         db.setBlock(t.id, block.id)
         assertEquals(t.copy(blockId = block.id), db.threads().single())
-        db.deleteBlock(block)
+        db.deleteBlock(block.id, at("2026-01-05T12:00"))
         assertEquals(t, db.threads().single())
+        assertEquals(emptyList<Block>(), db.blocks())
+
+        db.save(t.copy(name = "renamed"), at("2026-01-05T12:00")) // must not forget the deleted block
+        db.restore(db.deletions().single())
+        assertEquals(block.id, db.threads().single().blockId)
+        assertEquals(emptyList<Deletion>(), db.deletions())
+    }
+
+    @Test fun deletedThreadCanBeRestored() {
+        val t = add(Repeat.DAYS, times = twice)
+        val now = at("2026-01-05T12:00")
+        db.generate(at("2026-01-05T08:00"))
+        db.setState(listOf(db.tasksOf(t.id).first().id), State.DONE, now)
+        db.deleteThread(t.id, now)
+        db.generate(at("2026-01-05T22:00")) // nothing is missed or generated while it is deleted
+        assertEquals(listOf("5 09:00 ACTIVE", "5 21:00 DONE"), slots(t.id))
+        assertEquals(listOf(State.DONE), db.items(now).map { it.task.state })
+        assertEquals(1, db.pastTasks().size)
+        assertEquals(Deletion(t.id, "t", false, now), db.deletions().single())
+
+        db.restore(db.deletions().single())
+        db.generate(at("2026-01-06T04:00"))
+        assertEquals(listOf("5 09:00 MISSED", "5 21:00 DONE", "6 09:00 ACTIVE", "6 21:00 ACTIVE"), slots(t.id))
+        assertEquals(0, db.pastTasks().size)
     }
 
     @Test fun changingBlockScheduleMovesMatchingThreads() {
@@ -312,7 +337,7 @@ class DbTest {
             assertEquals(listOf("Morning" to Repeat.ONCE, "Evening" to Repeat.DAYS), upgraded.blocks().map { it.name to it.schedule.repeat })
             assertEquals(upgraded.threads().first().schedule, upgraded.blocks().last().schedule)
             assertEquals("ok 21:00", upgraded.tasksOf(7).single().let { "${it.comment} ${it.time}" })
-            upgraded.deleteThread(7) // foreign keys must be back on
+            upgraded.deleteThread(7, at("2026-01-07T12:00")) // foreign keys must be back on
             assertEquals(1, upgraded.pastTasks().size)
         }
     }
@@ -342,7 +367,7 @@ class DbTest {
                 val (new, past) = upgraded.tasksOf(7)
                 assertEquals("Floss 2026-01-06 ACTIVE", "${new.name} ${new.date} ${new.state}")
                 assertEquals("Floss 2026-01-05 SKIPPED ill 2026-01-05T12:00", "${past.name} ${past.date} ${past.state} ${past.comment} ${past.changedAt}")
-                upgraded.deleteThread(7) // the foreign keys must have survived the rename
+                upgraded.deleteThread(7, at("2026-01-07T12:00")) // the foreign keys must have survived the rename
                 assertEquals(1, upgraded.pastTasks().size)
             }
         }

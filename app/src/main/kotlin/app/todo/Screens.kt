@@ -217,7 +217,13 @@ fun CurrentScreen(cross: () -> Float, openedAt: LocalDateTime, notificationsOn: 
                 if (item in finished) StateText(item.task.state, item.task.note("", items.map { it.task })) else if (note.isNotEmpty()) SmallGreyText(note)
             }
         }
-        RowEnd(options.find { it == setOf(item.task.id) }, actions.row == row) { GreyButton(R.drawable.ic_change, "Edit") { open(item) } }
+        RowEnd(options.find { it == setOf(item.task.id) }, actions.row == row) {
+            if (item.thread != null) GreyButton(R.drawable.ic_trash, "Delete") {
+                db.deleteThread(item.thread.id, LocalDateTime.now())
+                refresh(context)
+            }
+            GreyButton(R.drawable.ic_change, "Edit") { open(item) }
+        }
     }
 
     fun add(name: String, block: Block) {
@@ -263,6 +269,7 @@ fun CurrentScreen(cross: () -> Float, openedAt: LocalDateTime, notificationsOn: 
                     ) {
                         BlockTitle(block, done, dim = group.isEmpty(), foldedToday) { actions.show(block.id) }
                         RowEnd(options.find { it.size > 1 && keys.containsAll(it) }, actions.row == block.id) {
+                            DeleteBlockButton(block)
                             if (group.isNotEmpty()) GreyToggle(R.drawable.ic_check, "Whole block done", done) {
                                 if (it) tick(group) else untick(keys)
                                 actions.show(null)
@@ -332,6 +339,16 @@ private fun GreyButton(icon: Int, label: String, onClick: () -> Unit) =
     IconButton(onClick, colors = IconButtonDefaults.iconButtonColors(contentColor = MaterialTheme.colorScheme.outline)) {
         Icon(painterResource(icon), label)
     }
+
+/** Deletes without asking, as the history can restore it. Leftmost, away from where the tap was that made it appear. */
+@Composable
+private fun DeleteBlockButton(block: Block) {
+    val context = LocalContext.current
+    GreyButton(R.drawable.ic_trash, "Delete block") {
+        Db.get(context).deleteBlock(block.id, LocalDateTime.now())
+        refresh(context)
+    }
+}
 
 /** A plain grey icon that gets a light circle while [on]. */
 @Composable
@@ -715,6 +732,7 @@ fun AllScreen(cross: () -> Float, go: (Screen) -> Unit) {
     val threads = remember(version) { db.threads() }
     val finished = remember(version) { db.finishedByThread() }
     val past = remember(version) { db.pastTasks() }
+    val deletions = remember(version) { db.deletions() }
     val drag = remember { BlockDrag(db) { refresh(context) } }.apply { order = blocks.map { it.id } }
     var viewing by remember { mutableStateOf<Task?>(null) }
     val actions = rememberActions()
@@ -757,6 +775,7 @@ fun AllScreen(cross: () -> Float, go: (Screen) -> Unit) {
                     ) {
                         BlockTitle(block, done = false, dim = false, folded, { ScheduleLine(block.schedule) }) { actions.show(block.id) }
                         FadingButtons(actions.row == block.id) {
+                            DeleteBlockButton(block)
                             GreyButton(R.drawable.ic_change, "Edit block") { go(Screen.EditBlock(block, Screen.All)) }
                             GreyButton(R.drawable.ic_add, "Add task to ${block.name}") {
                                 folded -= block.id
@@ -781,11 +800,28 @@ fun AllScreen(cross: () -> Float, go: (Screen) -> Unit) {
                     AddBlockButton { adding = NEW_BLOCK }
                 }
             }
-            if (PAST_TASKS !in folded) items(past) { task ->
-                ListItem(
-                    supportingContent = { StateText(task.state, task.note(task.date.format(dateYearFormat), past)) },
-                    modifier = Modifier.sectionLine().clickable { viewing = task }.padding(start = FOLD_WIDTH + TASK_INDENT - 16.dp),
-                ) { Text(task.name) }
+            if (PAST_TASKS !in folded) {
+                val history = past.map { it.changedAt to it } + deletions.map { it.at to it }
+                items(history.sortedByDescending { it.first }) { (_, entry) ->
+                    val row = Modifier.sectionLine()
+                    val indent = Modifier.padding(start = FOLD_WIDTH + TASK_INDENT - 16.dp)
+                    when (entry) {
+                        is Task -> ListItem(
+                            supportingContent = { StateText(entry.state, entry.note(entry.date.format(dateYearFormat), past)) },
+                            modifier = row.clickable { viewing = entry }.then(indent),
+                        ) { Text(entry.name) }
+                        is Deletion -> ListItem(
+                            supportingContent = { IconText(R.drawable.ic_trash, "Deleted", entry.at.format(momentFormat)) },
+                            trailingContent = {
+                                GreyButton(R.drawable.ic_undo, "Restore ${entry.name}") {
+                                    db.restore(entry)
+                                    refresh(context)
+                                }
+                            },
+                            modifier = row.then(indent),
+                        ) { Text(entry.name, fontWeight = if (entry.isBlock) FontWeight.Bold else null) }
+                    }
+                }
             }
             item { Spacer(Modifier.height(88.dp)) }
         }
@@ -937,9 +973,8 @@ private fun saveOnLeave(save: () -> Unit): () -> Unit {
 @Composable
 private fun EditWindow(
     name: String, onName: (String) -> Unit, onSave: () -> Unit,
-    deleteTitle: String, deleteText: String, onDelete: (() -> Unit)?, close: () -> Unit, content: @Composable ColumnScope.() -> Unit,
+    onDelete: (() -> Unit)?, close: () -> Unit, content: @Composable ColumnScope.() -> Unit,
 ) {
-    var deleting by remember { mutableStateOf(false) }
     var deleted by remember { mutableStateOf(false) }
     val save = saveOnLeave { if (!deleted) onSave() }
     val back = {
@@ -951,7 +986,13 @@ private fun EditWindow(
         topBar = {
             Header(
                 navigationIcon = { IconButton(back) { Icon(painterResource(R.drawable.ic_back), "Back") } },
-                actions = { if (onDelete != null) TrashButton("Delete") { deleting = true } },
+                actions = {
+                    if (onDelete != null) TrashButton("Delete") {
+                        deleted = true
+                        onDelete()
+                        close()
+                    }
+                },
             )
         },
     ) { padding ->
@@ -963,21 +1004,6 @@ private fun EditWindow(
             content()
         }
     }
-    if (deleting && onDelete != null) AlertDialog(
-        onDismissRequest = { deleting = false },
-        title = { Text(deleteTitle) },
-        text = { Text(deleteText) },
-        confirmButton = {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                IconButton({ deleting = false }) { Icon(painterResource(R.drawable.ic_back), "Back") }
-                TrashButton("Delete") {
-                    deleted = true
-                    onDelete()
-                    close()
-                }
-            }
-        },
-    )
 }
 
 /** A schedule while it is being edited. Always complete, as leaving the window saves it. */
@@ -1096,9 +1122,8 @@ fun EditBlockScreen(original: Block, close: () -> Unit) {
                 refresh(context)
             }
         },
-        "Delete this block?", "Its tasks are kept.",
         onDelete = {
-            db.deleteBlock(original)
+            db.deleteBlock(original.id, LocalDateTime.now())
             refresh(context)
         },
         close,
@@ -1126,9 +1151,8 @@ fun EditThreadScreen(original: TaskThread, task: Task?, close: () -> Unit) {
             if (edited != original && edited.name.isNotEmpty()) db.save(edited, LocalDateTime.now())
             refresh(context)
         },
-        "Delete this schedule?", "Its active task is removed too. Its finished and missed tasks are kept.",
         onDelete = {
-            db.deleteThread(original.id)
+            db.deleteThread(original.id, LocalDateTime.now())
             refresh(context)
         }.takeIf { original.id != 0L },
         close,

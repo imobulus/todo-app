@@ -33,13 +33,19 @@ data class Item(val task: Task, val thread: TaskThread?, val block: Block?) {
 private const val REPLACED = "EXISTS (SELECT 1 FROM task n WHERE n.thread_id = task.thread_id " +
     "AND n.date || 'T' || n.time > task.date || 'T' || task.time AND n.date || 'T' || n.time <= ?)"
 
+/** Whether the thread of a task is deleted. */
+private const val DELETED = "EXISTS (SELECT 1 FROM thread WHERE thread.id = task.thread_id AND deleted_at IS NOT NULL)"
+
 /** Of the tasks a thread generated last. By id, because editing a schedule can move it to an earlier day. */
 private const val NEWEST_DATE = "(SELECT date FROM task n WHERE n.thread_id = task.thread_id ORDER BY id DESC LIMIT 1)"
 
 private const val TASK_COLUMNS = "id, name, date, time, state, comment, created_at, changed_at"
 
+/** A deleted block or thread, as the history shows it. */
+data class Deletion(val id: Long, val name: String, val isBlock: Boolean, val at: LocalDateTime)
+
 // shortcut: queries run on the main thread, move them off it if the list ever reaches many thousands of tasks
-class Db(context: Context, name: String?) : SQLiteOpenHelper(context, name, null, 7) {
+class Db(context: Context, name: String?) : SQLiteOpenHelper(context, name, null, 8) {
     companion object {
         private var instance: Db? = null
         fun get(context: Context) = instance ?: Db(context.applicationContext, "todo.db").also { instance = it }
@@ -59,6 +65,12 @@ class Db(context: Context, name: String?) : SQLiteOpenHelper(context, name, null
         )
         createTask(db)
         addTaskTime(db)
+        addDeletedAt(db)
+    }
+
+    /** Deleted blocks and threads keep their row, and with it their tasks, so that they can be restored. */
+    private fun addDeletedAt(db: SQLiteDatabase) {
+        for (table in listOf("block", "thread")) db.execSQL("ALTER TABLE $table ADD COLUMN deleted_at TEXT")
     }
 
     private fun addTaskTime(db: SQLiteDatabase) {
@@ -118,14 +130,17 @@ class Db(context: Context, name: String?) : SQLiteOpenHelper(context, name, null
             // Version 5 had one time per schedule, which its tasks did not store. The time columns now hold comma-separated lists.
             addTaskTime(db)
         }
-        // Version 6 allowed several times for one-time schedules. The last one that is still open stays, or else the last one.
-        val open = "SELECT max(time) FROM task WHERE thread_id = thread.id AND state = 'ACTIVE'"
-        db.execSQL("UPDATE thread SET time = ifnull(($open), substr(time, -5)) WHERE repeat = 'ONCE' AND time LIKE '%,%'")
-        db.execSQL("UPDATE block SET time = substr(time, -5) WHERE repeat = 'ONCE' AND time LIKE '%,%'")
-        db.execSQL(
-            "UPDATE task SET state = 'MISSED' WHERE state = 'ACTIVE' AND EXISTS " +
-                "(SELECT 1 FROM thread WHERE id = thread_id AND repeat = 'ONCE' AND thread.time <> task.time)"
-        )
+        if (oldVersion < 7) {
+            // Version 6 allowed several times for one-time schedules. The last one that is still open stays, or else the last one.
+            val open = "SELECT max(time) FROM task WHERE thread_id = thread.id AND state = 'ACTIVE'"
+            db.execSQL("UPDATE thread SET time = ifnull(($open), substr(time, -5)) WHERE repeat = 'ONCE' AND time LIKE '%,%'")
+            db.execSQL("UPDATE block SET time = substr(time, -5) WHERE repeat = 'ONCE' AND time LIKE '%,%'")
+            db.execSQL(
+                "UPDATE task SET state = 'MISSED' WHERE state = 'ACTIVE' AND EXISTS " +
+                    "(SELECT 1 FROM thread WHERE id = thread_id AND repeat = 'ONCE' AND thread.time <> task.time)"
+            )
+        }
+        addDeletedAt(db)
     }
 
     private fun <T> query(sql: String, vararg args: Any, read: (Cursor) -> T): List<T> =
@@ -133,7 +148,7 @@ class Db(context: Context, name: String?) : SQLiteOpenHelper(context, name, null
 
     private fun exists(sql: String, vararg args: Any) = query(sql, *args) { true }.isNotEmpty()
 
-    fun blocks() = query("SELECT id, name, time, start, repeat, every FROM block ORDER BY position") {
+    fun blocks() = query("SELECT id, name, time, start, repeat, every FROM block WHERE deleted_at IS NULL ORDER BY position, id") {
         Block(it.getLong(0), it.getString(1), readSchedule(it, 2))
     }
 
@@ -145,7 +160,11 @@ class Db(context: Context, name: String?) : SQLiteOpenHelper(context, name, null
             Repeat.valueOf(c.getString(i + 2)), c.getLong(i + 3),
         )
 
-    fun threads() = query("SELECT id, name, block_id, time, start, repeat, every FROM thread ORDER BY id") {
+    /** Those of a deleted block count as having none, but return to it if it is restored. */
+    fun threads() = query(
+        "SELECT id, name, (SELECT id FROM block WHERE id = block_id AND deleted_at IS NULL), time, start, repeat, every " +
+            "FROM thread WHERE deleted_at IS NULL ORDER BY id",
+    ) {
         TaskThread(it.getLong(0), it.getString(1), if (it.isNull(2)) null else it.getLong(2), readSchedule(it, 3))
     }
 
@@ -164,9 +183,9 @@ class Db(context: Context, name: String?) : SQLiteOpenHelper(context, name, null
             "HAVING thread_id IS NOT NULL AND sum(state = 'ACTIVE') = 0)",
     ) { it.getLong(8) to readTask(it) }.toMap()
 
-    /** Finished tasks whose thread is gone, newest first. */
+    /** Finished tasks whose thread is gone or deleted, newest first. */
     fun pastTasks() = query(
-        "SELECT $TASK_COLUMNS FROM task WHERE thread_id IS NULL AND state != 'ACTIVE' ORDER BY changed_at DESC", read = ::readTask,
+        "SELECT $TASK_COLUMNS FROM task WHERE (thread_id IS NULL OR $DELETED) AND state != 'ACTIVE' ORDER BY changed_at DESC", read = ::readTask,
     )
 
     /** Active tasks, and those whose state changed today. */
@@ -175,7 +194,7 @@ class Db(context: Context, name: String?) : SQLiteOpenHelper(context, name, null
         val threads = threads().associateBy { it.id }
         return query(
             "SELECT $TASK_COLUMNS, thread_id, $REPLACED FROM task " +
-                "WHERE state = 'ACTIVE' OR changed_at >= ? ORDER BY thread_id, id",
+                "WHERE state = 'ACTIVE' AND NOT $DELETED OR state != 'ACTIVE' AND changed_at >= ? ORDER BY thread_id, id",
             now, dayStart(now),
         ) {
             val task = readTask(it)
@@ -214,7 +233,7 @@ class Db(context: Context, name: String?) : SQLiteOpenHelper(context, name, null
                 execSQL("DELETE FROM thread WHERE id = ?", arrayOf<Any>(thread.id))
             }
         }
-        execSQL("UPDATE task SET state = 'MISSED', changed_at = ? WHERE state = 'ACTIVE' AND $REPLACED", arrayOf<Any>("$now", "$now"))
+        execSQL("UPDATE task SET state = 'MISSED', changed_at = ? WHERE state = 'ACTIVE' AND NOT $DELETED AND $REPLACED", arrayOf<Any>("$now", "$now"))
     }
 
     fun setState(ids: Collection<Long>, state: State, now: LocalDateTime) = transaction {
@@ -271,7 +290,7 @@ class Db(context: Context, name: String?) : SQLiteOpenHelper(context, name, null
         val thread = if (moves) edited.copy(schedule = edited.schedule.copy(start = today)) else edited
         val id = put("thread", thread.id, ContentValues().apply {
             put("name", thread.name)
-            put("block_id", thread.blockId)
+            if (thread.id == 0L) put("block_id", thread.blockId) // later only setBlock changes it
             put(thread.schedule)
         })
         // Active and today's tasks follow a rename or a changed time, older ones stay as they were.
@@ -306,17 +325,23 @@ class Db(context: Context, name: String?) : SQLiteOpenHelper(context, name, null
         return id
     }
 
-    /** Removes the thread and its active task. Finished tasks stay. */
-    fun deleteThread(id: Long) = transaction {
-        execSQL("DELETE FROM task WHERE thread_id = ? AND state = 'ACTIVE'", arrayOf<Any>(id))
-        execSQL("DELETE FROM thread WHERE id = ?", arrayOf<Any>(id))
-    }
+    /** Its finished tasks move to the past tasks, the active ones are hidden. */
+    fun deleteThread(id: Long, now: LocalDateTime) = setDeletedAt("thread", id, now)
 
     /** Keeps the block's threads. */
-    fun deleteBlock(block: Block) = transaction {
-        execSQL("UPDATE thread SET block_id = NULL WHERE block_id = ?", arrayOf<Any>(block.id))
-        execSQL("DELETE FROM block WHERE id = ?", arrayOf<Any>(block.id))
+    fun deleteBlock(id: Long, now: LocalDateTime) = setDeletedAt("block", id, now)
+
+    /** Call [generate] afterwards. */
+    fun restore(deletion: Deletion) = setDeletedAt(if (deletion.isBlock) "block" else "thread", deletion.id, null)
+
+    private fun setDeletedAt(table: String, id: Long, at: LocalDateTime?) {
+        put(table, id, ContentValues().apply { put("deleted_at", at?.toString()) })
     }
+
+    fun deletions() = query(
+        "SELECT id, name, 0, deleted_at FROM thread WHERE deleted_at IS NOT NULL " +
+            "UNION ALL SELECT id, name, 1, deleted_at FROM block WHERE deleted_at IS NOT NULL",
+    ) { Deletion(it.getLong(0), it.getString(1), it.getInt(2) == 1, LocalDateTime.parse(it.getString(3))) }
 
     private fun <T> transaction(body: SQLiteDatabase.() -> T): T = writableDatabase.run {
         beginTransaction()

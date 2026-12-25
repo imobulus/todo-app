@@ -8,6 +8,7 @@ Android to-do list with blocks, repeating tasks and one sticky notification. Eve
 - A **task** is one thing to do from one time on: active, done, skipped or missed, with a comment. Finished tasks are the history.
 - A day's tasks are generated at 04:00, or at the first time if that is earlier. An active task becomes missed when the next one of its thread becomes due.
 - A task belongs to its thread while it is active and on the day it is finished, but no longer than until the next one is due. After that it cannot become active again.
+- Deleting a thread or block only marks it as deleted. The history shows what has the mark; restoring clears it.
 - One-time tasks have a thread too. It is removed the day after the task is finished.
 
 ## Screens
