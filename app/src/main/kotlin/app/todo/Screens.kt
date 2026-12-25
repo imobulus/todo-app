@@ -30,6 +30,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.rotate as rotated
 import androidx.compose.ui.focus.FocusRequester
@@ -613,7 +614,10 @@ private fun ScheduleLine(schedule: Schedule, block: Schedule? = null, finished: 
 
 private fun DayOfWeek.short() = getDisplayName(TextStyle.SHORT, Locale.ENGLISH)
 
-/** How much further in than blocks the tasks start in "All tasks". */
+/** In "All tasks", where the titles start, after the triangles. */
+private val FOLD_WIDTH = 36.dp
+
+/** How much further in than blocks the tasks start in "All tasks". ListItem brings 16 dp of its own. */
 private val TASK_INDENT = 12.dp
 
 private const val PAST_TASKS = -2L
@@ -621,20 +625,26 @@ private const val PAST_TASKS = -2L
 /** Blocks, NO_BLOCK and PAST_TASKS that are folded in "All tasks". Out here so that it outlasts a visit to another screen. */
 private val folded = mutableStateSetOf(PAST_TASKS)
 
-/** A line that folds and unfolds what is below it. */
+/** Folds and unfolds a section. */
 @Composable
-private fun FoldLine(section: Long, label: String, modifier: Modifier = Modifier, icon: Int? = null) {
+private fun FoldTriangle(section: Long, label: String) {
     val open = section !in folded
     val turn by animateFloatAsState(if (open) 0f else -90f)
-    val color = MaterialTheme.colorScheme.outline
-    Row(
-        modifier.fillMaxWidth().heightIn(min = 32.dp).toggleable(open) { if (it) folded -= section else folded += section }
-            .padding(start = 16.dp, end = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (icon != null) Icon(painterResource(icon), null, Modifier.padding(end = 12.dp).size(20.dp), tint = color)
-        HorizontalDivider(Modifier.weight(1f), color = color)
-        Icon(painterResource(R.drawable.ic_dropdown), label, Modifier.rotated(turn), tint = color)
+    Box(
+        Modifier.size(FOLD_WIDTH, 40.dp).toggleable(open, interactionSource = null, indication = null) {
+            if (it) folded -= section else folded += section
+        }.padding(start = 4.dp),
+        contentAlignment = Alignment.Center,
+    ) { Icon(painterResource(R.drawable.ic_dropdown), label, Modifier.rotated(turn), tint = MaterialTheme.colorScheme.outline) }
+}
+
+/** A thin line down from the triangle, along the tasks of its section. */
+@Composable
+private fun Modifier.sectionLine(): Modifier {
+    val color = MaterialTheme.colorScheme.outlineVariant
+    return drawBehind {
+        val x = (FOLD_WIDTH + 4.dp).toPx() / 2
+        drawLine(color, Offset(x, 0f), Offset(x, size.height), 1.dp.toPx())
     }
 }
 
@@ -662,7 +672,7 @@ fun AllScreen(cross: () -> Float, go: (Screen) -> Unit) {
         supportingContent = { ScheduleLine(thread.schedule, block?.schedule, finished[thread.id]) },
         colors = ListItemDefaults.colors(containerColor = Color.Transparent), // lets the drop highlight show
         modifier = Modifier.dragRow(drag, Dragged(thread.id, isBlock = false), thread.name).clickable { go(Screen.EditThread(thread, null, Screen.All)) }
-            .padding(start = TASK_INDENT),
+            .padding(start = FOLD_WIDTH + TASK_INDENT - 16.dp),
     ) { Text(thread.name) }
 
     Scaffold(
@@ -677,8 +687,8 @@ fun AllScreen(cross: () -> Float, go: (Screen) -> Unit) {
             item(key = NO_BLOCK) {
                 Column(Modifier.fillMaxWidth().heightIn(min = 24.dp).dropTarget(drag, NO_BLOCK)) {
                     val group = threads.filter { it.blockId == null }
-                    if (group.isNotEmpty()) FoldLine(NO_BLOCK, "Tasks without a block")
-                    AnimatedVisibility(NO_BLOCK !in folded) { Column { group.forEach { ThreadRow(it) } } }
+                    if (group.isNotEmpty()) FoldTriangle(NO_BLOCK, "Tasks without a block")
+                    AnimatedVisibility(NO_BLOCK !in folded) { Column(Modifier.sectionLine()) { group.forEach { ThreadRow(it) } } }
                 }
             }
             items(blocks, key = { it.id }) { block ->
@@ -687,7 +697,10 @@ fun AllScreen(cross: () -> Float, go: (Screen) -> Unit) {
                         Modifier.dragRow(drag, Dragged(block.id, isBlock = true), block.name).fillMaxWidth().padding(end = 8.dp),
                         contentAlignment = Alignment.CenterEnd,
                     ) {
-                        BlockTitle(block, done = false, dim = false, start = 16.dp, { ScheduleLine(block.schedule) }) { actions.show(block.id) }
+                        Row {
+                            FoldTriangle(block.id, "Tasks in ${block.name}")
+                            BlockTitle(block, done = false, dim = false, start = 0.dp, { ScheduleLine(block.schedule) }) { actions.show(block.id) }
+                        }
                         FadingButtons(actions.row == block.id) {
                             GreyButton(R.drawable.ic_change, "Edit block") { go(Screen.EditBlock(block, Screen.All)) }
                             GreyButton(R.drawable.ic_add, "Add task to ${block.name}") {
@@ -696,28 +709,29 @@ fun AllScreen(cross: () -> Float, go: (Screen) -> Unit) {
                             }
                         }
                     }
-                    FoldLine(block.id, "Tasks in ${block.name}")
                     AnimatedVisibility(block.id !in folded) {
-                        Column {
+                        Column(Modifier.sectionLine()) {
                             threads.filter { it.blockId == block.id }.forEach { ThreadRow(it, block) }
                             if (adding == block.id) NameField(
-                                "Task name", bold = false, { adding = null }, Modifier.padding(start = 16.dp + TASK_INDENT),
+                                "Task name", bold = false, { adding = null }, Modifier.padding(start = FOLD_WIDTH + TASK_INDENT),
                             ) { add(it, block) }
                         }
                     }
                 }
             }
-            if (adding == NEW_BLOCK) item(key = "new block") { NewBlockField(16.dp) { adding = null } }
+            if (adding == NEW_BLOCK) item(key = "new block") { NewBlockField(FOLD_WIDTH) { adding = null } }
             item(key = "past") {
                 Row(Modifier.padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    FoldLine(PAST_TASKS, "Past tasks", Modifier.weight(1f), R.drawable.ic_history)
+                    FoldTriangle(PAST_TASKS, "Past tasks")
+                    Icon(painterResource(R.drawable.ic_history), null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.outline)
+                    HorizontalDivider(Modifier.weight(1f).padding(start = 12.dp), color = MaterialTheme.colorScheme.outline)
                     AddBlockButton { adding = NEW_BLOCK }
                 }
             }
             if (PAST_TASKS !in folded) items(past) { task ->
                 ListItem(
                     supportingContent = { StateText(task.state, task.note(task.date.format(dateYearFormat), past)) },
-                    modifier = Modifier.clickable { viewing = task }.padding(start = TASK_INDENT),
+                    modifier = Modifier.sectionLine().clickable { viewing = task }.padding(start = FOLD_WIDTH + TASK_INDENT - 16.dp),
                 ) { Text(task.name) }
             }
             item { Spacer(Modifier.height(88.dp)) }
