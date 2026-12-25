@@ -14,6 +14,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.items
@@ -814,10 +815,11 @@ private fun TimeDialog(initial: LocalTime, onClose: () -> Unit, onDelete: (() ->
     )
 }
 
+/** [button] shows the date and opens the picker. */
 @Composable
-private fun DateRow(label: String, date: LocalDate, onPick: (LocalDate) -> Unit) {
+private fun DatePick(date: LocalDate, onPick: (LocalDate) -> Unit, button: @Composable (text: String, open: () -> Unit) -> Unit) {
     var open by remember { mutableStateOf(false) }
-    IconRow(R.drawable.ic_calendar, label) { ValueText(date.format(dateYearFormat)) { open = true } }
+    button(date.format(dateYearFormat)) { open = true }
     if (open) {
         // The picker works in UTC midnights.
         val state = rememberDatePickerState(date.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli())
@@ -930,9 +932,9 @@ private fun ScheduleFields(draft: ScheduleDraft) {
         Repeat.ONCE to "Once", Repeat.DAYS to "Every N days", Repeat.WEEKDAYS to "Days of week", Repeat.MONTHS to "Every N months",
     )
     var choosing by remember { mutableStateOf(false) }
+    val setStart = { date: LocalDate -> draft.schedule = schedule.copy(start = date) }
 
     TimesRow(schedule.times) { draft.schedule = schedule.copy(times = it) }
-    DateRow(if (schedule.repeat == Repeat.ONCE) "On" else "Starting", schedule.start) { draft.schedule = schedule.copy(start = it) }
     IconRow(R.drawable.ic_repeat, "Repeat") {
         Box {
             Row(
@@ -951,6 +953,16 @@ private fun ScheduleFields(draft: ScheduleDraft) {
                 }
             }
         }
+        // Looks like the number field that the other choices have here.
+        if (schedule.repeat == Repeat.ONCE) DatePick(schedule.start, setStart) { text, open ->
+            val shape = OutlinedTextFieldDefaults.shape
+            Box(
+                Modifier.padding(start = 8.dp).height(OutlinedTextFieldDefaults.MinHeight).clip(shape)
+                    .border(1.dp, MaterialTheme.colorScheme.outline, shape).clickable(onClickLabel = "Change date", onClick = open)
+                    .padding(horizontal = 16.dp),
+                contentAlignment = Alignment.Center,
+            ) { Text(text) }
+        }
         if (schedule.repeat == Repeat.DAYS || schedule.repeat == Repeat.MONTHS) OutlinedTextField(
             draft.number, { draft.number = it.filter(Char::isDigit).take(3) },
             Modifier.padding(start = 8.dp).width(80.dp).semantics { contentDescription = "N" }, singleLine = true,
@@ -961,6 +973,11 @@ private fun ScheduleFields(draft: ScheduleDraft) {
         DayOfWeek.entries.forEach { d ->
             FilterChip(draft.days shr d.ordinal and 1 == 1, { draft.toggle(d) }, { Text(d.short()) })
         }
+    }
+    // Once begun, a daily or weekly schedule no longer depends on its start. A single date is next to "Once".
+    val everyDay = schedule.repeat == Repeat.DAYS && draft.result.every == 1
+    if (schedule.repeat != Repeat.ONCE && (schedule.start > LocalDate.now() || !everyDay && schedule.repeat != Repeat.WEEKDAYS)) {
+        DatePick(schedule.start, setStart) { text, open -> IconRow(R.drawable.ic_calendar, "Starting") { ValueText(text, open) } }
     }
 }
 
