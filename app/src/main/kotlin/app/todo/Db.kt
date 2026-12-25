@@ -39,7 +39,7 @@ private const val NEWEST_DATE = "(SELECT date FROM task n WHERE n.thread_id = ta
 private const val TASK_COLUMNS = "id, name, date, time, state, comment, created_at, changed_at"
 
 // shortcut: queries run on the main thread, move them off it if the list ever reaches many thousands of tasks
-class Db(context: Context, name: String?) : SQLiteOpenHelper(context, name, null, 6) {
+class Db(context: Context, name: String?) : SQLiteOpenHelper(context, name, null, 7) {
     companion object {
         private var instance: Db? = null
         fun get(context: Context) = instance ?: Db(context.applicationContext, "todo.db").also { instance = it }
@@ -114,8 +114,18 @@ class Db(context: Context, name: String?) : SQLiteOpenHelper(context, name, null
                     "WHERE id IN (SELECT block_id FROM thread)"
             )
         }
-        // Version 5 had one time per schedule, which its tasks did not store. The time columns now hold comma-separated lists.
-        addTaskTime(db)
+        if (oldVersion < 6) {
+            // Version 5 had one time per schedule, which its tasks did not store. The time columns now hold comma-separated lists.
+            addTaskTime(db)
+        }
+        // Version 6 allowed several times for one-time schedules. The last one that is still open stays, or else the last one.
+        val open = "SELECT max(time) FROM task WHERE thread_id = thread.id AND state = 'ACTIVE'"
+        db.execSQL("UPDATE thread SET time = ifnull(($open), substr(time, -5)) WHERE repeat = 'ONCE' AND time LIKE '%,%'")
+        db.execSQL("UPDATE block SET time = substr(time, -5) WHERE repeat = 'ONCE' AND time LIKE '%,%'")
+        db.execSQL(
+            "UPDATE task SET state = 'MISSED' WHERE state = 'ACTIVE' AND EXISTS " +
+                "(SELECT 1 FROM thread WHERE id = thread_id AND repeat = 'ONCE' AND thread.time <> task.time)"
+        )
     }
 
     private fun <T> query(sql: String, vararg args: Any, read: (Cursor) -> T): List<T> =
@@ -248,7 +258,7 @@ class Db(context: Context, name: String?) : SQLiteOpenHelper(context, name, null
         val old = threads().find { it.id == edited.id }?.schedule
         val oldTimes = old?.times.orEmpty()
         val today = now.toLocalDate()
-        // New times for a one-time thread whose date has passed are meant for today. It moves there with all its tasks.
+        // A new time for a one-time thread whose date has passed is meant for today. It moves there with all its tasks.
         val moves = old != null && old.repeat == Repeat.ONCE && edited.schedule.repeat == Repeat.ONCE &&
             old.start < today && edited.schedule.start in setOf(old.start, today) && edited.schedule.times != oldTimes
         val thread = if (moves) edited.copy(schedule = edited.schedule.copy(start = today)) else edited

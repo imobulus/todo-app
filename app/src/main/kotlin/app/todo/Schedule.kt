@@ -15,7 +15,7 @@ const val LAST_DAY_BIT = 31
  * WEEKDAYS has Monday as bit 0, MONTHDAYS has the 1st as bit 0 and the end of the month from [LAST_DAY_BIT] on.
  */
 data class Schedule(
-    /** Each day gets one task per time, which counts in the notification from then on. Sorted, never empty. */
+    /** Each day gets one task per time, which counts in the notification from then on. Sorted, never empty, and only one for ONCE. */
     val times: List<LocalTime>,
     val start: LocalDate,
     val repeat: Repeat = Repeat.ONCE,
@@ -44,7 +44,8 @@ fun Schedule.sameDays(other: Schedule, today: LocalDate): Boolean {
 /** This schedule after its block's changed from [old] to [new]: whatever was the same as in the block follows. */
 fun Schedule.follow(old: Schedule, new: Schedule, today: LocalDate): Schedule {
     val days = if (sameDays(old, today)) new.forNewThread(today) else this
-    return days.copy(times = if (times == old.times) new.times else times)
+    val all = if (times == old.times) new.times else times
+    return days.copy(times = if (days.repeat == Repeat.ONCE) all.take(1) else all)
 }
 
 /** Days run from this hour, so an evening task ticked after midnight still counts for the evening. */

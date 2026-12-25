@@ -794,13 +794,13 @@ private fun ValueText(text: String, onClick: () -> Unit) =
     Text(text, Modifier.clip(MaterialTheme.shapes.small).clickable(onClick = onClick).padding(horizontal = 8.dp, vertical = 12.dp))
 
 @Composable
-private fun TimesRow(times: List<LocalTime>, onChange: (List<LocalTime>) -> Unit) {
+private fun TimesRow(times: List<LocalTime>, canAdd: Boolean, onChange: (List<LocalTime>) -> Unit) {
     var editing by remember { mutableStateOf<LocalTime?>(null) }
     var adding by remember { mutableStateOf(false) }
     IconRow(R.drawable.ic_bell, "Notify at") {
         FlowRow(itemVerticalAlignment = Alignment.CenterVertically) {
             times.forEach { ValueText("$it") { editing = it } }
-            GreyButton(R.drawable.ic_add, "Add time") { adding = true }
+            if (canAdd) GreyButton(R.drawable.ic_add, "Add time") { adding = true }
         }
     }
     editing?.let { old ->
@@ -926,6 +926,7 @@ private class ScheduleDraft(initial: Schedule) {
 
     val result: Schedule
         get() = schedule.copy(
+            times = if (schedule.repeat == Repeat.ONCE) schedule.times.take(1) else schedule.times,
             every = when (schedule.repeat) {
                 Repeat.ONCE -> 1
                 Repeat.WEEKDAYS -> weekdays
@@ -962,7 +963,7 @@ private fun ScheduleFields(draft: ScheduleDraft) {
     var choosing by remember { mutableStateOf(false) }
     val setStart = { date: LocalDate -> draft.schedule = schedule.copy(start = date) }
 
-    TimesRow(schedule.times) { draft.schedule = schedule.copy(times = it) }
+    TimesRow(draft.result.times, canAdd = schedule.repeat != Repeat.ONCE) { draft.schedule = schedule.copy(times = it) }
     IconRow(R.drawable.ic_repeat, "Repeat") {
         Box {
             Row(

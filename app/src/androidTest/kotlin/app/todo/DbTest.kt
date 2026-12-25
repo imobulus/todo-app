@@ -206,29 +206,24 @@ class DbTest {
         db.generate(at("2026-01-05T09:00"))
         db.setComment(listOf(db.tasksOf(t.id).single().id), "kept")
         val now = at("2026-01-06T10:00")
-        db.save(t.copy(schedule = t.schedule.copy(times = twice)), now)
+        db.save(t.copy(schedule = t.schedule.copy(times = listOf(LocalTime.of(21, 0)))), now)
         db.generate(now)
-        assertEquals(listOf("6 09:00 ACTIVE", "6 21:00 ACTIVE"), slots(t.id))
-        assertEquals("kept", db.tasksOf(t.id).last().comment)
+        assertEquals(listOf("6 21:00 ACTIVE"), slots(t.id))
+        assertEquals("kept", db.tasksOf(t.id).single().comment)
         assertEquals(1, db.items(now).count { it.due > now })
-        // Ticked tasks are not asked for again.
-        db.setState(listOf(db.tasksOf(t.id).last().id), State.DONE, now)
-        val next = at("2026-01-07T10:00")
-        db.save(db.threads().single().let { it.copy(schedule = it.schedule.copy(times = twice + LocalTime.of(22, 0))) }, next)
-        db.generate(next)
-        assertEquals(listOf("7 09:00 DONE", "7 21:00 ACTIVE", "7 22:00 ACTIVE"), slots(t.id))
     }
 
-    @Test fun oneTimeThreadWithTwoTimesGoesWhenBothAreFinished() {
-        val t = add(Repeat.ONCE, times = twice)
+    @Test fun upgradesOneTimeThreadsWithSeveralTimes() {
+        val open = add(Repeat.ONCE, times = twice)
+        val ticked = add(Repeat.ONCE, times = twice)
+        val daily = add(Repeat.DAYS, times = twice)
         db.generate(at("2026-01-05T08:00"))
-        db.setState(listOf(db.tasksOf(t.id).last().id), State.DONE, at("2026-01-05T09:30"))
-        db.generate(at("2026-01-07T08:00"))
-        assertEquals(listOf("5 09:00 DONE", "5 21:00 ACTIVE"), slots(t.id))
-        db.setState(listOf(db.tasksOf(t.id).first().id), State.DONE, at("2026-01-07T09:00"))
-        db.generate(at("2026-01-08T08:00"))
-        assertEquals(emptyList<TaskThread>(), db.threads())
-        assertEquals(2, db.pastTasks().size)
+        db.setState(listOf(db.tasksOf(ticked.id).first().id), State.DONE, at("2026-01-05T08:30"))
+        db.onUpgrade(db.writableDatabase, 6, 7)
+        assertEquals(listOf("21:00", "09:00", "09:00 21:00"), db.threads().map { it.schedule.times.joinToString(" ") })
+        assertEquals(listOf("5 09:00 MISSED", "5 21:00 ACTIVE"), slots(open.id))
+        assertEquals(listOf("5 09:00 ACTIVE", "5 21:00 DONE"), slots(ticked.id))
+        assertEquals(listOf("5 09:00 ACTIVE", "5 21:00 ACTIVE"), slots(daily.id))
     }
 
     @Test fun blocksOnlyGroup() {

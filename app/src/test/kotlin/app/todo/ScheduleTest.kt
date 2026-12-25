@@ -45,6 +45,8 @@ class ScheduleTest {
         assertEquals(new, old.copy(start = d("2026-01-15")).follow(old, new, today))
         assertEquals(old.copy(repeat = Repeat.DAYS, every = 3, times = new.times), old.copy(every = 3).follow(old, new, today))
         assertEquals(new.copy(times = listOf(LocalTime.NOON)), old.copy(times = listOf(LocalTime.NOON)).follow(old, new, today))
+        val once = task("2026-01-20", Repeat.ONCE)
+        assertEquals(listOf(LocalTime.NOON), old.copy(times = listOf(LocalTime.NOON, evening)).follow(old, once, today).times)
         assertEquals(false, old.sameDays(old.copy(start = d("2026-02-01")), today))
         assertEquals(today, task("2026-01-10", Repeat.ONCE).forNewThread(today).start)
     }
