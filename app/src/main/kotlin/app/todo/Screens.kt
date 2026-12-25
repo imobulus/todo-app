@@ -259,7 +259,8 @@ fun CurrentScreen(cross: () -> Float, openedAt: LocalDateTime, notificationsOn: 
                     current.filter { it.block == null }.forEach { ItemRow(it) }
                 }
             }
-            items(blocks, key = { it.id }) { block ->
+            val shown = blocks.filter { block -> current.any { it.block?.id == block.id } || newBlocks[block.id]?.let { it >= openedAt } == true }
+            items(shown, key = { it.id }) { block ->
                 val group = current.filter { it.block?.id == block.id }
                 val keys = group.map { it.task.id }.toSet()
                 val done = group.isNotEmpty() && group.all { it.done }
@@ -287,7 +288,7 @@ fun CurrentScreen(cross: () -> Float, openedAt: LocalDateTime, notificationsOn: 
                 }
             }
             if (adding == NEW_BLOCK) item(key = "new block") {
-                NewBlockField { adding = null }
+                NewBlockField({ newBlocks[it] = LocalDateTime.now() }) { adding = null }
             }
             item(key = "drawers") {
                 Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -474,10 +475,10 @@ private fun NameField(label: String, bold: Boolean, onCancel: () -> Unit, modifi
 
 /** Adds the block that is typed into it. */
 @Composable
-private fun NewBlockField(onClose: () -> Unit) {
+private fun NewBlockField(onAdded: (Long) -> Unit = {}, onClose: () -> Unit) {
     val context = LocalContext.current
     NameField("Block name", bold = true, onClose, Modifier.padding(start = FOLD_WIDTH)) {
-        if (it.isNotEmpty()) Db.get(context).save(Block(name = it, schedule = onceAt(LocalDateTime.now())), LocalDateTime.now())
+        if (it.isNotEmpty()) onAdded(Db.get(context).save(Block(name = it, schedule = onceAt(LocalDateTime.now())), LocalDateTime.now()))
         onClose()
         refresh(context)
     }
@@ -693,6 +694,9 @@ private const val HISTORY = -3L
 
 /** What is folded in "All tasks" and the windows opened from it: blocks and the constants above. Out here so that it outlasts a visit to another screen. */
 private val folded = mutableStateSetOf(PAST_TASKS, HISTORY)
+
+/** When blocks were added in the current tasks. Those stay visible there until the app is opened again, though nothing in them is due. */
+private val newBlocks = mutableStateMapOf<Long, LocalDateTime>()
 
 /** Blocks that are folded in the current tasks. */
 private val foldedToday = mutableStateSetOf<Long>()
