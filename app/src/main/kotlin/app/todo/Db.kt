@@ -216,9 +216,8 @@ class Db(context: Context, name: String?) : SQLiteOpenHelper(context, name, null
     ) { it.getLong(9) to readTask(it) }.toMap()
 
     /** Finished and missed tasks, latest change first. */
-    // shortcut: only the last 1000, load them page by page if older ones are ever missed
     fun history(since: LocalDateTime? = null) = query(
-        "SELECT $TASK_COLUMNS FROM task WHERE state != 'ACTIVE' AND changed_at >= ? ORDER BY changed_at DESC LIMIT 1000",
+        "SELECT $TASK_COLUMNS FROM task WHERE state != 'ACTIVE' AND changed_at >= ? ORDER BY changed_at DESC",
         since ?: "", read = ::readTask,
     )
 

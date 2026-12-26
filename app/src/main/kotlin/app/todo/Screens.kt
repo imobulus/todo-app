@@ -830,9 +830,9 @@ private fun Modifier.sectionLine(): Modifier {
 }
 
 /** [Task]s and [Deletion]s by the day they were finished, latest first. Missed tasks are under the day they were for. */
-private fun loadHistory(db: Db, since: LocalDateTime? = null): Map<LocalDate, List<Any>> {
+private fun loadHistory(db: Db, since: LocalDateTime): Map<LocalDate, List<Any>> {
     val tasks = db.history(since).map { (if (it.state == State.MISSED) maxOf(it.date.atTime(it.time), it.date.atTime(DAY_START)) else it.changedAt) to it }
-    val deletions = db.deletions().filter { since == null || it.at >= since }.map { it.at to it }
+    val deletions = db.deletions().filter { it.at >= since }.map { it.at to it }
     return (tasks + deletions).sortedByDescending { it.first }.groupBy({ dayStart(it.first).toLocalDate() }, { it.second })
 }
 
@@ -877,15 +877,32 @@ private fun HistoryRow(entry: Any, day: List<Any>, modifier: Modifier, start: Dp
 fun HistoryScreen(close: () -> Unit) {
     BackHandler(onBack = close)
     val db = Db.get(LocalContext.current)
-    val history = remember(version) { loadHistory(db) }
+    val today = remember { dayStart(LocalDateTime.now()).toLocalDate() }
+    var from by remember { mutableStateOf(today.minusMonths(1)) }
+    var to by remember { mutableStateOf(today) }
+    val history = remember(version, from, to) { loadHistory(db, from.atTime(DAY_START)).filterKeys { it in from..to } }
     var viewing by remember { mutableStateOf<Task?>(null) }
     Scaffold(
         topBar = {
             Header({ Text(stringResource(R.string.history)) }, navigationIcon = { IconButton(close) { Icon(painterResource(R.drawable.ic_back), stringResource(R.string.back)) } })
         },
     ) { padding ->
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = padding) {
-            historyItems(history, 16.dp, line = false) { viewing = it }
+        Column(Modifier.padding(padding)) {
+            Box(Modifier.padding(horizontal = 16.dp)) {
+                IconRow(R.drawable.ic_calendar, stringResource(R.string.on_days)) {
+                    DatePick(from, {
+                        from = it
+                        to = maxOf(to, it)
+                    }) { text, open -> ValueText(text, open) }
+                    Text("–")
+                    DatePick(to, {
+                        to = it
+                        from = minOf(from, it)
+                    }) { text, open -> ValueText(text, open) }
+                }
+            }
+            HorizontalDivider()
+            LazyColumn(Modifier.fillMaxSize()) { historyItems(history, 16.dp, line = false) { viewing = it } }
         }
     }
     viewing?.let { TaskDialog(it) { viewing = null } }
