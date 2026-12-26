@@ -1,9 +1,13 @@
 #!/bin/sh
 # Tests and builds main, then tags it, pushes the tag and publishes the APK as a GitHub release.
-# A version with a dash, such as 6.8-beta1, becomes a pre-release.
+# Usage: ./release [-p]
+# -p makes it a pre-release: the version gets -beta1, -beta2 and so on. Typing one with a dash does the same.
 set -e
 cd "$(dirname "$0")"
 fail() { echo "$*" >&2; exit 1; }
+
+beta=
+case $* in "") ;; -p) beta=1 ;; *) fail "Usage: ./release [-p]" ;; esac
 
 gh auth status >/dev/null 2>&1 || fail "Set up the GitHub command line first: brew install gh && gh auth login"
 [ "$(git branch --show-current)" = main ] || fail "Not on main: git switch main"
@@ -12,9 +16,17 @@ git fetch --quiet --tags origin main
 [ "$(git rev-parse HEAD)" = "$(git rev-parse FETCH_HEAD)" ] || fail "main and origin/main differ: push or pull first"
 
 tagged() { git rev-parse -q --verify "refs/tags/v$1" >/dev/null; }
+# The version with the next free beta number, unless it has a dash already
+as_beta() {
+    n=1
+    case $1 in *-*) echo "$1"; return ;; esac
+    while tagged "$1-beta$n"; do n=$((n + 1)); done
+    echo "$1-beta$n"
+}
 default=$(sed -n 's/.*releaseName.*"\(.*\)".*/\1/p' app/build.gradle.kts)
 [ -n "$default" ] || fail "No version found in app/build.gradle.kts"
 while tagged "$default"; do default=$(echo "$default" | awk -F. -v OFS=. '{ $NF++; print }'); done
+[ -z "$beta" ] || default=$(as_beta "$default")
 
 # The last normal release, so that a tried pre-release can become one.
 last=$(git describe --tags --abbrev=0 --exclude '*-*' 2>/dev/null || true)
@@ -24,6 +36,7 @@ printf 'New since %s:\n%s\n\nVersion [%s]: ' "${last:-the beginning}" "$notes" "
 read -r version
 version=${version:-$default}
 version=${version#v}
+[ -z "$beta" ] || version=$(as_beta "$version")
 echo "$version" | grep -Eq '^[0-9]+(\.[0-9]+)*(-[A-Za-z0-9.]+)?$' || fail "Not a version: $version"
 ! tagged "$version" || fail "v$version exists already"
 
