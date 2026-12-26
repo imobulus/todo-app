@@ -57,6 +57,9 @@
     <string name="days_of_week">Jours de la semaine</string>
     <string name="days_of_month">Jours du mois</string>
     <string name="every_n_months">Tous les N mois</string>
+    <string name="flexible_timing">Horaires flexibles</string>
+    <string name="offset_days">Décalage en jours</string>
+    <string name="add_repeat">Ajouter une répétition</string>
     <string name="add_time">Ajouter une heure</string>
     <string name="add_date">Ajouter une date</string>
     <string name="change_date">Modifier la date</string>

@@ -57,6 +57,9 @@
     <string name="days_of_week">Days of week</string>
     <string name="days_of_month">Days of month</string>
     <string name="every_n_months">Every N months</string>
+    <string name="flexible_timing">Flexible timing</string>
+    <string name="offset_days">Offset in days</string>
+    <string name="add_repeat">Add repeat</string>
     <string name="add_time">Add time</string>
     <string name="add_date">Add date</string>
     <string name="change_date">Change date</string>

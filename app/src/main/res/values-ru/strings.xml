@@ -57,6 +57,9 @@
     <string name="days_of_week">Дни недели</string>
     <string name="days_of_month">Дни месяца</string>
     <string name="every_n_months">Каждые N месяцев</string>
+    <string name="flexible_timing">Гибкое время</string>
+    <string name="offset_days">Сдвиг в днях</string>
+    <string name="add_repeat">Добавить повтор</string>
     <string name="add_time">Добавить время</string>
     <string name="add_date">Добавить дату</string>
     <string name="change_date">Изменить дату</string>

@@ -14,6 +14,27 @@ class ScheduleTest {
     private fun task(start: String, repeat: Repeat, every: Long = 1) =
         Schedule(times = listOf(evening), start = d(start), repeat = repeat, every = every)
 
+    @Test fun flexibleTimingIsAllPartsTogether() {
+        val morning = LocalTime.of(8, 0)
+        val week = together(listOf(task("2026-01-05", Repeat.WEEKDAYS, 0b0011111).copy(times = listOf(morning)), task("2026-01-05", Repeat.WEEKDAYS, 0b1010000)))
+        assertEquals(listOf(morning, evening), week.timesOn(d("2026-01-09"))) // Friday is in both
+        assertEquals(listOf(evening), week.timesOn(d("2026-01-11")))
+        assertEquals(emptyList<LocalTime>(), week.timesOn(d("2026-01-10")))
+        assertEquals(d("2026-01-11"), week.nextAfter(d("2026-01-09")))
+        assertEquals(d("2026-01-09"), week.lastOn(d("2026-01-10")))
+
+        // Two days out of three
+        val days = together(listOf(task("2026-01-10", Repeat.DAYS, 3), task("2026-01-11", Repeat.DAYS, 3)))
+        assertEquals(listOf(10, 11, 13, 14, 16), generateSequence(days.nextAfter(d("2026-01-01"))) { days.nextAfter(it) }.take(5).map { it.dayOfMonth }.toList())
+
+        val simple = task("2026-01-05", Repeat.WEEKDAYS, 0b1)
+        assertEquals(simple, together(listOf(simple)))
+        val today = d("2026-01-20")
+        assertEquals(week, simple.follow(simple, week, today))
+        assertEquals(simple, week.follow(week, simple, today))
+        assertEquals(days, days.follow(simple, week, today))
+    }
+
     @Test fun singleTaskNeverExpires() {
         val t = task("2026-01-10", Repeat.ONCE)
         assertNull(t.current(at("2026-01-10T03:59")))

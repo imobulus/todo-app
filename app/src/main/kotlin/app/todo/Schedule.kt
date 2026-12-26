@@ -22,9 +22,18 @@ data class Schedule(
     val every: Long = 1,
     /** Only for DATES, which has its own times for each day; [start] and [times] are those of the first. */
     val dates: Map<LocalDate, List<LocalTime>> = emptyMap(),
+    /** If there are any, this schedule is all of them together, see [together]. Each has its own days and times. */
+    val parts: List<Schedule> = emptyList(),
 ) {
-    fun timesOn(date: LocalDate) = if (repeat == Repeat.DATES) dates[date].orEmpty() else times
+    fun timesOn(date: LocalDate) = when {
+        parts.isNotEmpty() -> parts.filter { it.lastOn(date) == date }.flatMap { it.times }.distinct().sorted()
+        repeat == Repeat.DATES -> dates[date].orEmpty()
+        else -> times
+    }
 }
+
+/** For flexible timing: one schedule out of simple ones that have the same [Repeat]. */
+fun together(parts: List<Schedule>) = parts.singleOrNull() ?: parts.first().copy(start = parts.minOf { it.start }, parts = parts)
 
 fun onDates(dates: Map<LocalDate, List<LocalTime>>): Schedule {
     val first = dates.keys.min()
@@ -45,13 +54,17 @@ fun Schedule.forNewThread(today: LocalDate) = if (repeat == Repeat.ONCE) copy(st
 
 /** Whether both fall on the same days. When a schedule without an interval started does not matter once it has. */
 fun Schedule.sameDays(other: Schedule, today: LocalDate): Boolean {
+    if (parts.isNotEmpty() || other.parts.isNotEmpty()) return repeat == other.repeat && parts.size == other.parts.size &&
+        parts.zip(other.parts).all { (a, b) -> a.times == b.times && a.sameDays(b, today) }
     val anyStart = picksDays || repeat == Repeat.DAYS && every == 1L
     return repeat == other.repeat && every == other.every && dates == other.dates &&
         (start == other.start || anyStart && start <= today && other.start <= today)
 }
 
-/** This schedule after its block's changed from [old] to [new]: whatever was the same as in the block follows. */
+/** This schedule after its block's changed from [old] to [new]: whatever was the same as in the block follows. With flexible timing that is all or nothing. */
 fun Schedule.follow(old: Schedule, new: Schedule, today: LocalDate): Schedule {
+    if (listOf(this, old, new).any { it.parts.isNotEmpty() })
+        return if (sameDays(old, today) && times == old.times) new.forNewThread(today) else this
     val days = if (sameDays(old, today)) new.forNewThread(today) else this
     val all = if (times == old.times) new.times else times
     return days.copy(times = if (days.repeat == Repeat.ONCE) all.take(1) else all)
@@ -71,6 +84,7 @@ fun appearsAt(date: LocalDate, time: LocalTime): LocalDateTime = date.atTime(min
 
 /** The latest scheduled date on or before [day], or null if there is none. */
 fun Schedule.lastOn(day: LocalDate): LocalDate? {
+    if (parts.isNotEmpty()) return parts.mapNotNull { it.lastOn(day) }.maxOrNull()
     if (day < start) return null
     return when (repeat) {
         Repeat.ONCE -> start
@@ -87,6 +101,7 @@ fun Schedule.lastOn(day: LocalDate): LocalDate? {
 
 /** The first scheduled date after [day], or null if there is none. */
 fun Schedule.nextAfter(day: LocalDate): LocalDate? {
+    if (parts.isNotEmpty()) return parts.mapNotNull { it.nextAfter(day) }.minOrNull()
     if (day < start && (!picksDays || isPicked(start))) return start
     return when (repeat) {
         Repeat.ONCE -> null

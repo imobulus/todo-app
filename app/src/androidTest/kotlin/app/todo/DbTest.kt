@@ -247,14 +247,19 @@ class DbTest {
         db.setState(listOf(db.tasksOf(ticked.id).first().id), State.DONE, at("2026-01-05T08:30"))
         for (table in listOf("block", "thread")) db.writableDatabase.execSQL("ALTER TABLE $table DROP COLUMN deleted_at")
         dropThreadComment()
-        db.onUpgrade(db.writableDatabase, 6, 9)
+        db.onUpgrade(db.writableDatabase, 6, 10)
         assertEquals(listOf("21:00", "09:00", "09:00 21:00"), db.threads().map { it.schedule.times.joinToString(" ") })
         assertEquals(listOf("5 09:00 MISSED", "5 21:00 ACTIVE"), slots(open.id))
         assertEquals(listOf("5 09:00 ACTIVE", "5 21:00 DONE"), slots(ticked.id))
         assertEquals(listOf("5 09:00 ACTIVE", "5 21:00 ACTIVE"), slots(daily.id))
     }
 
+    private fun dropParts() {
+        for (table in listOf("block", "thread")) db.writableDatabase.execSQL("ALTER TABLE $table DROP COLUMN parts")
+    }
+
     private fun dropThreadComment() {
+        dropParts()
         db.writableDatabase.execSQL("ALTER TABLE thread DROP COLUMN comment")
         db.writableDatabase.execSQL("ALTER TABLE task DROP COLUMN comment_synced")
     }
@@ -265,10 +270,29 @@ class DbTest {
         db.setComment(listOf(db.tasksOf(t.id).first().id), "own")
         db.deleteThread(add(Repeat.DAYS).id, at("2026-01-05T08:00"))
         dropThreadComment()
-        db.onUpgrade(db.writableDatabase, 8, 9)
+        db.onUpgrade(db.writableDatabase, 8, 10)
         assertEquals(1, db.deletions().size)
         db.save(db.threads().single().copy(comment = "new"), at("2026-01-05T08:00"))
         assertEquals(listOf("own", "new"), db.tasksOf(t.id).map { it.comment })
+    }
+
+    @Test fun flexibleTiming() {
+        val old = add(Repeat.DAYS)
+        dropParts()
+        db.onUpgrade(db.writableDatabase, 9, 10)
+        assertEquals(old, db.threads().single())
+
+        // Monday at 9 and 21, Tuesday at 21
+        val parts = listOf(Schedule(twice, d("2026-01-05"), Repeat.WEEKDAYS, 0b1), Schedule(listOf(LocalTime.of(21, 0)), d("2026-01-05"), Repeat.WEEKDAYS, 0b10))
+        val edited = old.copy(schedule = together(parts), comment = "c")
+        db.save(edited, at("2026-01-05T08:00"))
+        assertEquals(edited, db.threads().single())
+        db.generate(at("2026-01-05T08:00"))
+        db.generate(at("2026-01-06T04:00"))
+        db.generate(at("2026-01-10T12:00"))
+        assertEquals(listOf("5 09:00 MISSED", "5 21:00 MISSED", "6 21:00 ACTIVE"), slots(old.id))
+        val block = db.save(Block(name = "b", schedule = together(parts)), at("2026-01-05T08:00"))
+        assertEquals(together(parts), db.blocks().single { it.id == block }.schedule)
     }
 
     @Test fun tasksFollowTheCommentOfTheirThread() {

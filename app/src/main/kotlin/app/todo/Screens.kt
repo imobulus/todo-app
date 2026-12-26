@@ -68,6 +68,7 @@ import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.ZoneOffset
 import java.time.format.TextStyle
+import java.time.temporal.ChronoUnit
 import kotlinx.coroutines.delay
 
 private const val OPTIONS_MILLIS = 5000L
@@ -690,14 +691,21 @@ private fun TickText(text: String, done: Boolean, bold: Boolean = false) {
 
 /** One line of icons: when it notifies and on which days, leaving out what is the same in [block], then how the [finished] task ended. */
 @Composable
-private fun ScheduleLine(schedule: Schedule, block: Schedule? = null, finished: Task? = null) {
+private fun ScheduleLine(schedule: Schedule, block: Schedule? = null, finished: Task? = null, offset: Long = 0) {
     val showDays = block == null || !schedule.sameDays(block, LocalDate.now())
-    val showTimes = schedule.repeat != Repeat.DATES && (schedule.times != block?.times || block.repeat == Repeat.DATES)
+    if (schedule.parts.isNotEmpty()) {
+        Column {
+            if (showDays) for (part in schedule.parts) ScheduleLine(part, offset = part.offsetFrom(schedule.start))
+            if (finished != null) StateText(finished.state, "", Modifier.padding(top = 2.dp))
+        }
+        return
+    }
+    val showTimes = schedule.repeat != Repeat.DATES &&
+        (schedule.times != block?.times || block.repeat == Repeat.DATES || block.parts.isNotEmpty())
     if (showTimes || showDays || finished != null) FlowRow(
         Modifier.padding(top = 2.dp), Arrangement.spacedBy(14.dp), Arrangement.spacedBy(2.dp),
     ) {
         if (showTimes) IconText(R.drawable.ic_bell, stringResource(R.string.notify_at), schedule.times.joinToString("  "))
-        val n = schedule.every
         if (showDays) when (schedule.repeat) {
             Repeat.ONCE -> IconText(R.drawable.ic_calendar, stringResource(R.string.once_on), schedule.start.format(dateYearFormat))
             Repeat.DATES -> {
@@ -707,25 +715,34 @@ private fun ScheduleLine(schedule: Schedule, block: Schedule? = null, finished: 
                 }
                 if (left.size > 3) SmallGreyText("+${left.size - 3}")
             }
-            Repeat.DAYS -> IconText(R.drawable.ic_repeat, stringResource(R.string.repeat), if (n == 1L) stringResource(R.string.daily) else pluralStringResource(R.plurals.days, n.toInt(), n))
-            Repeat.WEEKDAYS -> IconText(
-                R.drawable.ic_repeat, stringResource(R.string.repeat), DayOfWeek.entries.filter { n.hasBit(it.ordinal) }.joinToString(" ") { it.short() },
-            )
+            Repeat.DAYS, Repeat.WEEKDAYS -> IconText(R.drawable.ic_repeat, stringResource(R.string.repeat), schedule.daysText(offset))
             Repeat.MONTHDAYS -> {
                 IconText(R.drawable.ic_repeat, stringResource(R.string.repeat), stringResource(R.string.monthly))
-                val last = stringResource(R.string.last_day)
-                IconText(
-                    R.drawable.ic_calendar, stringResource(R.string.on_days),
-                    (MONTH_DAYS + MONTH_END).filter(n::hasBit).joinToString("  ") { monthDay(it, last) },
-                )
+                IconText(R.drawable.ic_calendar, stringResource(R.string.on_days), schedule.daysText())
             }
             Repeat.MONTHS -> {
-                IconText(R.drawable.ic_repeat, stringResource(R.string.repeat), if (n == 1L) stringResource(R.string.monthly) else pluralStringResource(R.plurals.months, n.toInt(), n))
+                IconText(R.drawable.ic_repeat, stringResource(R.string.repeat), schedule.daysText())
                 IconText(R.drawable.ic_calendar, stringResource(R.string.on_day), "${schedule.start.dayOfMonth}")
             }
         }
         if (finished != null) StateText(finished.state, "")
     }
+}
+
+/** In days. Only an interval of days has one. */
+private fun Schedule.offsetFrom(first: LocalDate) = if (repeat == Repeat.DAYS) ChronoUnit.DAYS.between(first, start) else 0
+
+/** The interval or the picked days of a simple schedule. */
+@Composable
+private fun Schedule.daysText(offset: Long = 0): String = when (repeat) {
+    Repeat.ONCE, Repeat.DATES -> ""
+    Repeat.DAYS -> (if (every == 1L) stringResource(R.string.daily) else pluralStringResource(R.plurals.days, every.toInt(), every)) +
+        if (offset > 0) "  +$offset" else ""
+    Repeat.WEEKDAYS -> DayOfWeek.entries.filter { every.hasBit(it.ordinal) }.joinToString(" ") { it.short() }
+    Repeat.MONTHDAYS -> stringResource(R.string.last_day).let { last ->
+        (MONTH_DAYS + MONTH_END).filter(every::hasBit).joinToString("  ") { monthDay(it, last) }
+    }
+    Repeat.MONTHS -> if (every == 1L) stringResource(R.string.monthly) else pluralStringResource(R.plurals.months, every.toInt(), every)
 }
 
 /** The bits of a MONTHDAYS schedule, in the order of the calendar. */
@@ -1035,19 +1052,114 @@ private fun DateDialog(initial: LocalDate, onClose: () -> Unit, onDelete: (() ->
     ) { DatePicker(state) }
 }
 
-/** A line for each date with its times, and one to add a date. */
+/** Below lines that start with an icon, in line with those. */
 @Composable
-private fun DatesField(dates: Map<LocalDate, List<LocalTime>>, onChange: (Map<LocalDate, List<LocalTime>>) -> Unit) {
-    var editing by remember { mutableStateOf<LocalDate?>(null) }
-    var adding by remember { mutableStateOf(false) }
-    for ((date, times) in dates) key(date) {
-        IconRow(R.drawable.ic_calendar, stringResource(R.string.on_date)) {
-            ValueText(date.format(dateFormat)) { editing = date }
-            Times(times) { onChange(dates + (date to it)) }
+private fun AddLineButton(label: String, onClick: () -> Unit) = GreyButton(R.drawable.ic_add, label, Modifier.offset(x = (-12).dp), onClick)
+
+/** For flexible timing: a line for each part with its times, and one to add a part. */
+@Composable
+private fun PartsField(parts: List<Schedule>, onChange: (List<Schedule>) -> Unit) {
+    var editing by remember { mutableStateOf<Int?>(null) }
+    val first = parts.first()
+    fun with(i: Int, part: Schedule) = onChange(parts.take(i) + part + parts.drop(i + 1))
+    parts.forEachIndexed { i, part ->
+        IconRow(R.drawable.ic_repeat, stringResource(R.string.repeat)) {
+            FlowRow(itemVerticalAlignment = Alignment.CenterVertically) {
+                val from = if (part.repeat == Repeat.MONTHS) "  " + part.start.format(dateYearFormat) else ""
+                ValueText(part.daysText(part.offsetFrom(first.start)) + from) { editing = i }
+                Times(part.times) { with(i, part.copy(times = it)) }
+            }
         }
     }
-    IconButton({ adding = true }, Modifier.offset(x = (-12).dp)) {
-        Icon(painterResource(R.drawable.ic_add), stringResource(R.string.add_date), tint = MaterialTheme.colorScheme.outline)
+    AddLineButton(stringResource(R.string.add_repeat)) { editing = parts.size }
+    editing?.let { i ->
+        val delete = {
+            onChange(parts - parts[i])
+            editing = null
+        }
+        PartDialog(parts.getOrNull(i) ?: parts.last().next(parts), first.start.takeIf { i > 0 }, { editing = null }, delete.takeIf { i < parts.size && parts.size > 1 }) {
+            with(i, it)
+            editing = null
+        }
+    }
+}
+
+/** What a part added after this one begins with: the first day that no other has, or a day later. */
+private fun Schedule.next(parts: List<Schedule>): Schedule {
+    if (!picksDays) return copy(start = start.plusDays(1))
+    val used = parts.fold(0L) { mask, part -> mask or part.every }
+    return copy(every = 1L shl ((if (repeat == Repeat.WEEKDAYS) 0..6 else MONTH_DAYS).firstOrNull { !used.hasBit(it) } ?: 0))
+}
+
+/** Changes on which days [part] is. Its offset in days is from [first], which is null for the first part itself. */
+@Composable
+private fun PartDialog(part: Schedule, first: LocalDate?, onClose: () -> Unit, onDelete: (() -> Unit)?, onPick: (Schedule) -> Unit) {
+    var days by remember { mutableLongStateOf(part.every) }
+    var number by remember { mutableStateOf("${part.every}") }
+    var offset by remember { mutableStateOf("${part.offsetFrom(first ?: part.start)}") }
+    var start by remember { mutableStateOf(part.start) }
+    AlertDialog(
+        onDismissRequest = onClose,
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                when (part.repeat) {
+                    Repeat.WEEKDAYS -> WeekdaysField(days) { days = it }
+                    Repeat.MONTHDAYS -> MonthDaysField(days, 38.dp) { days = it }
+                    Repeat.DAYS -> {
+                        NumberField(number, Modifier.fillMaxWidth(), stringResource(R.string.every_n_days)) { number = it }
+                        if (first != null) NumberField(offset, Modifier.fillMaxWidth(), stringResource(R.string.offset_days)) { offset = it }
+                    }
+                    else -> {
+                        NumberField(number, Modifier.fillMaxWidth(), stringResource(R.string.every_n_months)) { number = it }
+                        DatePick(start, { start = it }) { text, open -> IconRow(R.drawable.ic_calendar, stringResource(R.string.starting)) { ValueText(text, open) } }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            DialogButtons(onClose, {
+                onPick(
+                    part.copy(
+                        every = if (part.picksDays) days else number.toInterval(),
+                        start = if (part.repeat == Repeat.DAYS && first != null) first.plusDays(offset.toLongOrNull() ?: 0) else start,
+                    )
+                )
+            }, onDelete)
+        },
+    )
+}
+
+private fun String.toInterval() = toLongOrNull()?.coerceAtLeast(1) ?: 1
+
+@Composable
+private fun NumberField(text: String, modifier: Modifier, label: String? = null, onText: (String) -> Unit) = OutlinedTextField(
+    text, { onText(it.filter(Char::isDigit).take(3)) }, modifier, label = label?.let { { Text(it) } }, singleLine = true,
+    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+)
+
+@Composable
+private fun WeekdaysField(days: Long, onChange: (Long) -> Unit) = FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    for (d in DayOfWeek.entries) FilterChip(days.hasBit(d.ordinal), { onChange(days.toggled(d.ordinal)) }, { Text(d.short()) })
+}
+
+/** The dates to choose, or if [withTimes] a line for each with its times. */
+@Composable
+private fun DatesField(dates: Map<LocalDate, List<LocalTime>>, withTimes: Boolean, onChange: (Map<LocalDate, List<LocalTime>>) -> Unit) {
+    var editing by remember { mutableStateOf<LocalDate?>(null) }
+    var adding by remember { mutableStateOf(false) }
+    if (withTimes) {
+        for ((date, times) in dates) key(date) {
+            IconRow(R.drawable.ic_calendar, stringResource(R.string.on_date)) {
+                ValueText(date.format(dateFormat)) { editing = date }
+                Times(times) { onChange(dates + (date to it)) }
+            }
+        }
+        AddLineButton(stringResource(R.string.add_date)) { adding = true }
+    } else IconRow(R.drawable.ic_calendar, stringResource(R.string.on_date)) {
+        FlowRow(itemVerticalAlignment = Alignment.CenterVertically) {
+            for (date in dates.keys) ValueText(date.format(dateFormat)) { editing = date }
+            GreyButton(R.drawable.ic_add, stringResource(R.string.add_date)) { adding = true }
+        }
     }
 
     /** A date that is there already gets the times as well. */
@@ -1091,11 +1203,11 @@ private fun saveOnLeave(save: () -> Unit): () -> Unit {
     return once
 }
 
-/** A window with a name to edit, back and trash at the top, and [content] below. Leaving it saves. */
+/** A window with a name to edit, back (a checkmark if [isNew]) and trash at the top, and [content] below. Leaving it saves. */
 @Composable
 private fun EditWindow(
     name: String, onName: (String) -> Unit, onSave: () -> Unit,
-    onDelete: (() -> Unit)?, close: () -> Unit, content: @Composable ColumnScope.() -> Unit,
+    onDelete: () -> Unit, close: () -> Unit, isNew: Boolean = false, content: @Composable ColumnScope.() -> Unit,
 ) {
     var deleted by remember { mutableStateOf(false) }
     val save = saveOnLeave { if (!deleted) onSave() }
@@ -1107,9 +1219,11 @@ private fun EditWindow(
     Scaffold(
         topBar = {
             Header(
-                navigationIcon = { IconButton(back) { Icon(painterResource(R.drawable.ic_back), stringResource(R.string.back)) } },
+                navigationIcon = {
+                    if (isNew) SaveButton(back) else IconButton(back) { Icon(painterResource(R.drawable.ic_back), stringResource(R.string.back)) }
+                },
                 actions = {
-                    if (onDelete != null) TrashButton(stringResource(R.string.delete)) {
+                    TrashButton(stringResource(R.string.delete)) {
                         deleted = true
                         onDelete()
                         close()
@@ -1130,25 +1244,68 @@ private fun EditWindow(
 
 /** A schedule while it is being edited. Always complete, as leaving the window saves it. */
 private class ScheduleDraft(initial: Schedule) {
-    var schedule by mutableStateOf(initial)
-    var number by mutableStateOf(if (initial.picksDays) "1" else "${initial.every}")
-    var weekdays by mutableLongStateOf(if (initial.repeat == Repeat.WEEKDAYS) initial.every else 1L shl initial.start.dayOfWeek.ordinal)
-    var monthDays by mutableLongStateOf(if (initial.repeat == Repeat.MONTHDAYS) initial.every else 1L shl initial.start.dayOfMonth - 1)
+    /** The simple settings. With flexible timing they are the first part. */
+    var schedule by mutableStateOf(initial.parts.firstOrNull() ?: initial)
+    var number by mutableStateOf(if (schedule.picksDays) "1" else "${schedule.every}")
+    var weekdays by mutableLongStateOf(if (schedule.repeat == Repeat.WEEKDAYS) schedule.every else 1L shl schedule.start.dayOfWeek.ordinal)
+    var monthDays by mutableLongStateOf(if (schedule.repeat == Repeat.MONTHDAYS) schedule.every else 1L shl schedule.start.dayOfMonth - 1)
 
     /** For DATES. Begins with one line for the other settings. */
     var dates by mutableStateOf(initial.dates.ifEmpty { mapOf(maxOf(initial.start, LocalDate.now()) to initial.times) })
 
-    val result: Schedule
-        get() = if (schedule.repeat == Repeat.DATES) onDates(dates) else schedule.copy(
+    var flexible by mutableStateOf(initial.parts.isNotEmpty() || initial.dates.values.distinct().size > 1)
+        private set
+
+    /** The parts after the first, which stay for when flexible timing is turned off and on again. */
+    private val more = mutableStateMapOf(initial.repeat to initial.parts.drop(1))
+
+    fun makeFlexible(on: Boolean) {
+        flexible = on
+        if (on) dates = dates.mapValues { schedule.times }
+        else if (schedule.repeat == Repeat.DATES) schedule = schedule.copy(times = dates.values.first())
+    }
+
+    private val simple
+        get() = schedule.copy(
             dates = emptyMap(),
             times = if (schedule.repeat == Repeat.ONCE) schedule.times.take(1) else schedule.times,
             every = when (schedule.repeat) {
                 Repeat.ONCE, Repeat.DATES -> 1
                 Repeat.WEEKDAYS -> weekdays
                 Repeat.MONTHDAYS -> monthDays
-                else -> number.toLongOrNull()?.coerceAtLeast(1) ?: 1
+                else -> number.toInterval()
             },
         )
+
+    var parts: List<Schedule>
+        get() = listOf(simple) + more[schedule.repeat].orEmpty()
+        set(parts) {
+            val first = parts.first()
+            schedule = first
+            when (first.repeat) {
+                Repeat.WEEKDAYS -> weekdays = first.every
+                Repeat.MONTHDAYS -> monthDays = first.every
+                else -> number = "${first.every}"
+            }
+            // Offsets count from the first part, so after it was removed the others must not begin before the new one.
+            more[first.repeat] = parts.drop(1).map {
+                if (it.repeat == Repeat.DAYS && it.start < first.start) it.copy(start = it.nextAfter(first.start.minusDays(1))!!) else it
+            }
+        }
+
+    /** Takes the other parts along, except that those of MONTHS have a date of their own. */
+    fun startOn(date: LocalDate) {
+        val days = ChronoUnit.DAYS.between(schedule.start, date)
+        if (schedule.repeat != Repeat.MONTHS) more[schedule.repeat] = more[schedule.repeat].orEmpty().map { it.copy(start = it.start.plusDays(days)) }
+        schedule = schedule.copy(start = date)
+    }
+
+    val result: Schedule
+        get() = when {
+            schedule.repeat == Repeat.DATES -> onDates(if (flexible) dates else dates.mapValues { schedule.times })
+            flexible && schedule.repeat != Repeat.ONCE -> together(parts)
+            else -> simple
+        }
 }
 
 /** The last one stays on. */
@@ -1156,12 +1313,12 @@ private fun Long.toggled(bit: Int) = (this xor (1L shl bit)).takeIf { it != 0L }
 
 /** Days 1 to 31 in weeks, then the last seven days counted from the end. */
 @Composable
-private fun MonthDaysField(days: Long, onChange: (Long) -> Unit) = Column {
+private fun MonthDaysField(days: Long, width: Dp = 48.dp, onChange: (Long) -> Unit) = Column {
     for (week in MONTH_DAYS.chunked(7) + listOf(MONTH_END)) {
         if (week == MONTH_END) Spacer(Modifier.height(8.dp))
         Row {
             for (bit in week) IconToggleButton(
-                days.hasBit(bit), { onChange(days.toggled(bit)) },
+                days.hasBit(bit), { onChange(days.toggled(bit)) }, Modifier.size(width, 48.dp),
                 colors = IconButtonDefaults.iconToggleButtonColors(checkedContainerColor = MaterialTheme.colorScheme.secondaryContainer),
             ) { Text(monthDay(bit, stringResource(R.string.last_day)), style = MaterialTheme.typography.bodyMedium) }
         }
@@ -1196,41 +1353,40 @@ private fun ScheduleFields(draft: ScheduleDraft) {
         Repeat.ONCE to stringResource(R.string.once), Repeat.DATES to stringResource(R.string.several_times), Repeat.DAYS to stringResource(R.string.every_n_days), Repeat.WEEKDAYS to stringResource(R.string.days_of_week),
         Repeat.MONTHDAYS to stringResource(R.string.days_of_month), Repeat.MONTHS to stringResource(R.string.every_n_months),
     )
-    val setStart = { date: LocalDate -> draft.schedule = schedule.copy(start = date) }
+    val once = schedule.repeat == Repeat.ONCE
+    val flexible = draft.flexible && !once
 
     IconRow(R.drawable.ic_repeat, stringResource(R.string.repeat)) {
         Dropdown(names, schedule.repeat) { draft.schedule = schedule.copy(repeat = it) }
-        if (schedule.repeat == Repeat.ONCE) {
+        if (once) {
             val time = schedule.times.first()
             var pickingTime by remember { mutableStateOf(false) }
-            DatePick(schedule.start, setStart) { text, open -> BoxedText(text, stringResource(R.string.change_date), open) }
+            DatePick(schedule.start, draft::startOn) { text, open -> BoxedText(text, stringResource(R.string.change_date), open) }
             BoxedText("$time", stringResource(R.string.change_time)) { pickingTime = true }
             if (pickingTime) TimeDialog(time, { pickingTime = false }) {
                 draft.schedule = schedule.copy(times = listOf(it))
                 pickingTime = false
             }
         }
-        if (schedule.repeat == Repeat.DAYS || schedule.repeat == Repeat.MONTHS) OutlinedTextField(
-            draft.number, { draft.number = it.filter(Char::isDigit).take(3) },
-            Modifier.padding(start = 8.dp).width(80.dp).semantics { contentDescription = "N" }, singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-        )
+        if (!flexible && (schedule.repeat == Repeat.DAYS || schedule.repeat == Repeat.MONTHS))
+            NumberField(draft.number, Modifier.padding(start = 8.dp).width(80.dp).semantics { contentDescription = "N" }) { draft.number = it }
     }
-    if (schedule.repeat == Repeat.WEEKDAYS) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        DayOfWeek.entries.forEach { d ->
-            FilterChip(draft.weekdays.hasBit(d.ordinal), { draft.weekdays = draft.weekdays.toggled(d.ordinal) }, { Text(d.short()) })
-        }
-    }
-    if (schedule.repeat == Repeat.MONTHDAYS) MonthDaysField(draft.monthDays) { draft.monthDays = it }
-    // Once begun, a schedule without an interval no longer depends on its start. A single date is next to "Once".
-    val everyDay = schedule.repeat == Repeat.DAYS && draft.result.every == 1L
-    if (schedule.repeat != Repeat.ONCE && schedule.repeat != Repeat.DATES && (schedule.start > LocalDate.now() || !everyDay && !schedule.picksDays)) {
-        DatePick(schedule.start, setStart) { text, open -> IconRow(R.drawable.ic_calendar, stringResource(R.string.starting)) { ValueText(text, open) } }
-    }
-    if (schedule.repeat == Repeat.DATES) DatesField(draft.dates) { draft.dates = it }
-    else if (schedule.repeat != Repeat.ONCE) IconRow(R.drawable.ic_bell, stringResource(R.string.notify_at)) {
+    if (once) return
+    if (!flexible) IconRow(R.drawable.ic_bell, stringResource(R.string.notify_at)) {
         Times(schedule.times) { draft.schedule = schedule.copy(times = it) }
     }
+    when {
+        schedule.repeat == Repeat.DATES -> DatesField(draft.dates, withTimes = flexible) { draft.dates = it }
+        flexible -> PartsField(draft.parts) { draft.parts = it }
+        schedule.repeat == Repeat.WEEKDAYS -> WeekdaysField(draft.weekdays) { draft.weekdays = it }
+        schedule.repeat == Repeat.MONTHDAYS -> MonthDaysField(draft.monthDays) { draft.monthDays = it }
+    }
+    // Once begun, a schedule without an interval no longer depends on its start. Dates and flexible months have theirs in the lines.
+    val interval = !schedule.picksDays && draft.result.let { listOf(it) + it.parts }.any { it.every != 1L || it.repeat == Repeat.MONTHS }
+    if (schedule.repeat != Repeat.DATES && !(flexible && schedule.repeat == Repeat.MONTHS) && (schedule.start > LocalDate.now() || interval)) {
+        DatePick(schedule.start, draft::startOn) { text, open -> IconRow(R.drawable.ic_calendar, stringResource(R.string.starting)) { ValueText(text, open) } }
+    }
+    SwitchRow(stringResource(R.string.flexible_timing), draft.flexible, indent = 0.dp, draft::makeFlexible)
 }
 
 @Composable
@@ -1280,10 +1436,12 @@ fun EditThreadScreen(original: TaskThread, task: Task?, close: () -> Unit) {
             refresh(context)
         },
         onDelete = {
-            db.deleteThread(original.id, LocalDateTime.now())
-            afterDelete(context)
-        }.takeIf { original.id != 0L },
-        close,
+            if (original.id != 0L) {
+                db.deleteThread(original.id, LocalDateTime.now())
+                afterDelete(context)
+            }
+        },
+        close, isNew = original.id == 0L,
     ) {
         if (task != null) {
             Text("${task.date.format(dateFormat)} ${task.time}", style = MaterialTheme.typography.titleMedium)
