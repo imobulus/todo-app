@@ -812,9 +812,12 @@ private fun FoldIcon(open: Boolean, modifier: Modifier = Modifier) {
     }
 }
 
-/** The triangle of a section without a title. */
+/** The triangle of a section without a title. A tap folds it in the same area as in a [BlockTitle]. */
 @Composable
-private fun FoldTriangle(section: Long, label: String) = FoldIcon(section !in folded, Modifier.folds(section, label, folded))
+private fun FoldTriangle(section: Long, label: String) =
+    Box(Modifier.fillMaxWidth(0.75f).height(48.dp).folds(section, label, folded), contentAlignment = Alignment.CenterStart) {
+        FoldIcon(section !in folded)
+    }
 
 /** Folds and unfolds the finished tasks below it. */
 @Composable
