@@ -63,6 +63,7 @@
     <string name="yearly">anualmente</string>
     <string name="date_month_day">d MMM</string>
     <string name="date_month">LLLL yyyy</string>
+    <string name="overdue">Atrasada</string>
     <string name="add_time">Adicionar horário</string>
     <string name="add_date">Adicionar data</string>
     <string name="change_date">Alterar data</string>

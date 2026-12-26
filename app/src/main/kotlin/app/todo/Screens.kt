@@ -226,7 +226,13 @@ fun CurrentScreen(cross: () -> Float, openedAt: LocalDateTime, notificationsOn: 
                 if (leftHanded) box()
                 val start = if (leftHanded) 0.dp else if (inBlock) FOLD_WIDTH + TASK_INDENT - 8.dp else FOLD_WIDTH - 8.dp // the row has 8 dp
                 Column(Modifier.weight(1f).showsActions { actions.show(row) }.padding(start = start, top = 8.dp, bottom = 8.dp)) {
-                    TickText(item.task.name, item.done)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.weight(1f, fill = false)) { TickText(item.task.name, item.done) }
+                        if (!item.done && item.due < dayStart(LocalDateTime.now())) Icon(
+                            painterResource(R.drawable.ic_clock), stringResource(R.string.overdue),
+                            Modifier.padding(start = 6.dp).size(16.dp), tint = MaterialTheme.colorScheme.error,
+                        )
+                    }
                     val note = listOf(if (time) "${item.task.time}" else "", item.task.comment).filter { it.isNotEmpty() }.joinToString("  ")
                     // The list of finished tasks also says how they ended.
                     if (inFinished) StateText(item.task.state, item.task.note("", items.map { it.task })) else if (note.isNotEmpty()) SmallGreyText(note)

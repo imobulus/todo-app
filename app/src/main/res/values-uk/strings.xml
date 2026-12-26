@@ -63,6 +63,7 @@
     <string name="yearly">щороку</string>
     <string name="date_month_day">d MMM</string>
     <string name="date_month">LLLL yyyy</string>
+    <string name="overdue">Ще з минулих днів</string>
     <string name="add_time">Додати час</string>
     <string name="add_date">Додати дату</string>
     <string name="change_date">Змінити дату</string>

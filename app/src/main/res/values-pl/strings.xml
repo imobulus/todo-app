@@ -63,6 +63,7 @@
     <string name="yearly">co rok</string>
     <string name="date_month_day">d MMM</string>
     <string name="date_month">LLLL yyyy</string>
+    <string name="overdue">Zaległe</string>
     <string name="add_time">Dodaj godzinę</string>
     <string name="add_date">Dodaj datę</string>
     <string name="change_date">Zmień datę</string>

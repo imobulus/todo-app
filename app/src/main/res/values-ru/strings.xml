@@ -63,6 +63,7 @@
     <string name="yearly">ежегодно</string>
     <string name="date_month_day">d MMM</string>
     <string name="date_month">LLLL yyyy</string>
+    <string name="overdue">Ещё с прошлых дней</string>
     <string name="add_time">Добавить время</string>
     <string name="add_date">Добавить дату</string>
     <string name="change_date">Изменить дату</string>

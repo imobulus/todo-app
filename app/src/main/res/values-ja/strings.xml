@@ -63,6 +63,7 @@
     <string name="yearly">毎年</string>
     <string name="date_month_day">M月d日</string>
     <string name="date_month">yyyy年M月</string>
+    <string name="overdue">期限超過</string>
     <string name="add_time">時刻を追加</string>
     <string name="add_date">日付を追加</string>
     <string name="change_date">日付を変更</string>
