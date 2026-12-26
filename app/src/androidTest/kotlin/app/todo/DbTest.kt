@@ -6,6 +6,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
+import java.time.MonthDay
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -247,15 +248,20 @@ class DbTest {
         db.setState(listOf(db.tasksOf(ticked.id).first().id), State.DONE, at("2026-01-05T08:30"))
         for (table in listOf("block", "thread")) db.writableDatabase.execSQL("ALTER TABLE $table DROP COLUMN deleted_at")
         dropThreadComment()
-        db.onUpgrade(db.writableDatabase, 6, 10)
+        db.onUpgrade(db.writableDatabase, 6, 11)
         assertEquals(listOf("21:00", "09:00", "09:00 21:00"), db.threads().map { it.schedule.times.joinToString(" ") })
         assertEquals(listOf("5 09:00 MISSED", "5 21:00 ACTIVE"), slots(open.id))
         assertEquals(listOf("5 09:00 ACTIVE", "5 21:00 DONE"), slots(ticked.id))
         assertEquals(listOf("5 09:00 ACTIVE", "5 21:00 ACTIVE"), slots(daily.id))
     }
 
+    private fun dropColumn(column: String) {
+        for (table in listOf("block", "thread")) db.writableDatabase.execSQL("ALTER TABLE $table DROP COLUMN $column")
+    }
+
     private fun dropParts() {
-        for (table in listOf("block", "thread")) db.writableDatabase.execSQL("ALTER TABLE $table DROP COLUMN parts")
+        dropColumn("days")
+        dropColumn("parts")
     }
 
     private fun dropThreadComment() {
@@ -270,16 +276,34 @@ class DbTest {
         db.setComment(listOf(db.tasksOf(t.id).first().id), "own")
         db.deleteThread(add(Repeat.DAYS).id, at("2026-01-05T08:00"))
         dropThreadComment()
-        db.onUpgrade(db.writableDatabase, 8, 10)
+        db.onUpgrade(db.writableDatabase, 8, 11)
         assertEquals(1, db.deletions().size)
         db.save(db.threads().single().copy(comment = "new"), at("2026-01-05T08:00"))
         assertEquals(listOf("own", "new"), db.tasksOf(t.id).map { it.comment })
     }
 
+    @Test fun daysOfMonthsAndYears() {
+        val monthly = add(Repeat.MONTHS, start = "2026-01-31", every = 2)
+        val both = add(Repeat.MONTHS).let { it.copy(schedule = together(listOf(it.schedule, it.schedule.copy(start = d("2026-01-20"))))) }
+        db.save(both, at("2026-01-05T08:00"))
+        db.writableDatabase.execSQL("UPDATE thread SET parts = replace(parts, ' ;', ';')") // as version 10 wrote them
+        dropColumn("days")
+        db.onUpgrade(db.writableDatabase, 10, 11)
+        assertEquals(listOf(monthly, both), db.threads())
+        assertEquals(d("2026-03-31"), db.threads().first().schedule.nextAfter(d("2026-01-31")))
+
+        val months = monthly.schedule.copy(monthDays = 1L shl LAST_DAY_BIT)
+        val year = Schedule(nine, d("2026-01-05"), Repeat.YEARDAYS, yearDays = setOf(MonthDay.of(2, 29), MonthDay.of(12, 24)))
+        for (schedule in listOf(months, year, together(listOf(months, months.copy(monthDays = 1))), together(listOf(year, year.copy(yearDays = setOf(MonthDay.of(1, 1))))))) {
+            db.save(monthly.copy(schedule = schedule), at("2026-01-05T08:00"))
+            assertEquals(schedule, db.threads().first().schedule)
+        }
+    }
+
     @Test fun flexibleTiming() {
         val old = add(Repeat.DAYS)
         dropParts()
-        db.onUpgrade(db.writableDatabase, 9, 10)
+        db.onUpgrade(db.writableDatabase, 9, 11)
         assertEquals(old, db.threads().single())
 
         // Monday at 9 and 21, Tuesday at 21

@@ -3,6 +3,7 @@ package app.todo
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
+import java.time.MonthDay
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -33,6 +34,29 @@ class ScheduleTest {
         assertEquals(week, simple.follow(simple, week, today))
         assertEquals(simple, week.follow(week, simple, today))
         assertEquals(days, days.follow(simple, week, today))
+    }
+
+    private fun Schedule.next(day: String, n: Int) = generateSequence(nextAfter(d(day))) { nextAfter(it) }.take(n).joinToString(" ")
+
+    @Test fun daysOfEveryNthMonth() {
+        // The 5th and the last day of every second month, begun after the 5th
+        val t = task("2025-12-20", Repeat.MONTHS, 2).copy(monthDays = (1L shl 4) or (1L shl LAST_DAY_BIT))
+        assertEquals("2025-12-31 2026-02-05 2026-02-28 2026-04-05 2026-04-30", t.next("2025-01-01", 5))
+        assertNull(t.lastOn(d("2025-12-30")))
+        assertEquals(d("2025-12-31"), t.lastOn(d("2026-02-04")))
+        assertEquals(d("2026-02-28"), t.lastOn(d("2026-04-01")))
+        assertEquals("2026-04-05", t.next("2026-02-28", 1))
+        // A month without the 30th and 31st has its last day once
+        val ends = task("2026-01-01", Repeat.MONTHS).copy(monthDays = 3L shl 29)
+        assertEquals("2026-01-30 2026-01-31 2026-02-28 2026-03-30", ends.next("2026-01-01", 4))
+    }
+
+    @Test fun daysOfYear() {
+        val t = task("2026-06-01", Repeat.YEARDAYS).copy(yearDays = setOf(MonthDay.of(2, 29), MonthDay.of(12, 24)))
+        assertEquals("2026-12-24 2027-02-28 2027-12-24 2028-02-29", t.next("2026-01-01", 4))
+        assertNull(t.lastOn(d("2026-12-23")))
+        assertEquals(d("2026-12-24"), t.lastOn(d("2027-02-27")))
+        assertEquals(d("2027-02-28"), t.lastOn(d("2027-12-23")))
     }
 
     @Test fun singleTaskNeverExpires() {

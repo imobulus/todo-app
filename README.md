@@ -4,7 +4,7 @@ Android to-do list with blocks, repeating tasks and one sticky notification. Eve
 
 ## Model
 
-- A **thread** is a schedule (once, several dates each with their own times, every N days, days of the week or month, every N months) with one or more times (only one for once). On each of its days it generates one task per time. With flexible timing it consists of several parts, each with its own days and times.
+- A **thread** is a schedule (once, several dates each with their own times, every N days, days of the week, month or year, days of every Nth month) with one or more times (only one for once). On each of its days it generates one task per time. With flexible timing it consists of several parts, each with its own days and times.
 - A **task** is one thing to do from one time on: active, done, skipped or missed, with a comment. Finished tasks are the history.
 - A day's tasks are generated at 04:00, or at the first time if that is earlier. An active task becomes missed when the next one of its thread becomes due.
 - A task belongs to its thread while it is active and on the day it is finished, but no longer than until the next one is due. After that it cannot become active again.
@@ -29,7 +29,7 @@ The texts are in `res/values*/strings.xml`. A new language needs such a file, an
     ./gradlew testDebugUnitTest assembleRelease
     adb install -r app/build/outputs/apk/release/app-release.apk
 
-Publish `main` as a GitHub release (needs `brew install gh && gh auth login` once). It asks for the version; one like `6.8-beta1` becomes a pre-release:
+Publish `main` as a GitHub release (needs `brew install gh && gh auth login` once). It asks for the version; one like `6.8-beta1` becomes a pre-release, and `-p` adds the `-beta1` by itself:
 
     ./release
 

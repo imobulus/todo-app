@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
@@ -58,6 +59,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.content.edit
@@ -66,6 +68,9 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
+import java.time.Month
+import java.time.MonthDay
+import java.time.YearMonth
 import java.time.ZoneOffset
 import java.time.format.TextStyle
 import java.time.temporal.ChronoUnit
@@ -722,7 +727,11 @@ private fun ScheduleLine(schedule: Schedule, block: Schedule? = null, finished: 
             }
             Repeat.MONTHS -> {
                 IconText(R.drawable.ic_repeat, stringResource(R.string.repeat), schedule.daysText())
-                IconText(R.drawable.ic_calendar, stringResource(R.string.on_day), "${schedule.start.dayOfMonth}")
+                IconText(R.drawable.ic_calendar, stringResource(R.string.on_days), monthDaysText(schedule.daysOfMonth))
+            }
+            Repeat.YEARDAYS -> {
+                IconText(R.drawable.ic_repeat, stringResource(R.string.repeat), stringResource(R.string.yearly))
+                IconText(R.drawable.ic_calendar, stringResource(R.string.on_days), schedule.daysText())
             }
         }
         if (finished != null) StateText(finished.state, "")
@@ -739,10 +748,17 @@ private fun Schedule.daysText(offset: Long = 0): String = when (repeat) {
     Repeat.DAYS -> (if (every == 1L) stringResource(R.string.daily) else pluralStringResource(R.plurals.days, every.toInt(), every)) +
         if (offset > 0) "  +$offset" else ""
     Repeat.WEEKDAYS -> DayOfWeek.entries.filter { every.hasBit(it.ordinal) }.joinToString(" ") { it.short() }
-    Repeat.MONTHDAYS -> stringResource(R.string.last_day).let { last ->
-        (MONTH_DAYS + MONTH_END).filter(every::hasBit).joinToString("  ") { monthDay(it, last) }
-    }
+    Repeat.MONTHDAYS -> monthDaysText(every)
     Repeat.MONTHS -> if (every == 1L) stringResource(R.string.monthly) else pluralStringResource(R.plurals.months, every.toInt(), every)
+    Repeat.YEARDAYS -> yearDays.sorted().let { days ->
+        days.take(5).joinToString("  ") { it.format(monthDayFormat) } + if (days.size > 5) "  +${days.size - 5}" else ""
+    }
+}
+
+@Composable
+private fun monthDaysText(days: Long): String {
+    val last = stringResource(R.string.last_day)
+    return (MONTH_DAYS + MONTH_END).filter(days::hasBit).joinToString("  ") { monthDay(it, last) }
 }
 
 /** The bits of a MONTHDAYS schedule, in the order of the calendar. */
@@ -1065,8 +1081,9 @@ private fun PartsField(parts: List<Schedule>, onChange: (List<Schedule>) -> Unit
     parts.forEachIndexed { i, part ->
         IconRow(R.drawable.ic_calendar, stringResource(R.string.repeat)) {
             FlowRow(itemVerticalAlignment = Alignment.CenterVertically) {
-                val from = if (part.repeat == Repeat.MONTHS) "  " + part.start.format(dateYearFormat) else ""
-                ValueText(part.daysText(part.offsetFrom(first.start)) + from) { editing = i }
+                val more = if (part.repeat != Repeat.MONTHS) "" else "  " + monthDaysText(part.daysOfMonth) +
+                    if (part.every > 1 || part.start > LocalDate.now()) "  " + part.start.format(monthFormat) else ""
+                ValueText(part.daysText(part.offsetFrom(first.start)) + more) { editing = i }
                 Times(part.times) { with(i, part.copy(times = it)) }
             }
         }
@@ -1086,6 +1103,7 @@ private fun PartsField(parts: List<Schedule>, onChange: (List<Schedule>) -> Unit
 
 /** What a part added after this one begins with: the first day that no other has, or no offset. */
 private fun Schedule.next(parts: List<Schedule>): Schedule {
+    if (repeat == Repeat.YEARDAYS) return copy(yearDays = setOf(MonthDay.from(yearDays.max().atYear(LEAP_YEAR).plusDays(1))))
     if (!picksDays) return copy(start = parts.first().start)
     val used = parts.fold(0L) { mask, part -> mask or part.every }
     return copy(every = 1L shl ((if (repeat == Repeat.WEEKDAYS) 0..6 else MONTH_DAYS).firstOrNull { !used.hasBit(it) } ?: 0))
@@ -1094,7 +1112,8 @@ private fun Schedule.next(parts: List<Schedule>): Schedule {
 /** Changes on which days [part] is. Its offset in days is from [first], which is null for the first part itself. */
 @Composable
 private fun PartDialog(part: Schedule, first: LocalDate?, onClose: () -> Unit, onDelete: (() -> Unit)?, onPick: (Schedule) -> Unit) {
-    var days by remember { mutableLongStateOf(part.every) }
+    if (part.repeat == Repeat.YEARDAYS) return YearDaysDialog(part.yearDays, onClose, onDelete) { onPick(part.copy(yearDays = it)) }
+    var days by remember { mutableLongStateOf(if (part.repeat == Repeat.MONTHS) part.daysOfMonth else part.every) }
     var number by remember { mutableStateOf("${part.every}") }
     var offset by remember { mutableStateOf("${part.offsetFrom(first ?: part.start)}") }
     var start by remember { mutableStateOf(part.start) }
@@ -1111,7 +1130,8 @@ private fun PartDialog(part: Schedule, first: LocalDate?, onClose: () -> Unit, o
                     }
                     else -> {
                         NumberField(number, Modifier.fillMaxWidth(), stringResource(R.string.every_n_months)) { number = it }
-                        DatePick(start, { start = it }) { text, open -> IconRow(R.drawable.ic_calendar, stringResource(R.string.starting)) { ValueText(text, open) } }
+                        MonthDaysField(days, 38.dp) { days = it }
+                        StartMonthRow(start) { start = it }
                     }
                 }
             }
@@ -1121,11 +1141,64 @@ private fun PartDialog(part: Schedule, first: LocalDate?, onClose: () -> Unit, o
                 onPick(
                     part.copy(
                         every = if (part.picksDays) days else number.toInterval(),
+                        monthDays = if (part.repeat == Repeat.MONTHS) days else 0,
                         start = if (part.repeat == Repeat.DAYS && first != null) first.plusDays(offset.toLongOrNull() ?: 0) else start,
                     )
                 )
             }, onDelete)
         },
+    )
+}
+
+/** Chooses the first month of MONTHS. Its days that are already over do not count. */
+@Composable
+private fun StartMonthRow(start: LocalDate, onPick: (LocalDate) -> Unit) = IconRow(R.drawable.ic_calendar, stringResource(R.string.starting)) {
+    val today = LocalDate.now()
+    val months = (listOf(YearMonth.from(start)) + (0L..23L).map(YearMonth.from(today)::plusMonths)).distinct().sorted()
+    Dropdown(months.associateWith { it.format(monthFormat).capitalized() }, YearMonth.from(start)) {
+        onPick(if (it == YearMonth.from(start)) start else if (it == YearMonth.from(today)) today else it.atDay(1))
+    }
+}
+
+private const val LEAP_YEAR = 2000
+
+/** A calendar of this year to choose days from. It always has February 29. */
+@Composable
+private fun YearDaysDialog(initial: Set<MonthDay>, onClose: () -> Unit, onDelete: (() -> Unit)? = null, onPick: (Set<MonthDay>) -> Unit) {
+    var days by remember { mutableStateOf(initial) }
+    val year = LocalDate.now().year
+    AlertDialog(
+        onDismissRequest = onClose,
+        text = {
+            Column {
+                Row {
+                    for (d in DayOfWeek.entries) Text(
+                        d.short(), Modifier.width(38.dp), MaterialTheme.colorScheme.outline,
+                        textAlign = TextAlign.Center, maxLines = 1, style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                LazyColumn(state = rememberLazyListState(initial.min().monthValue - 1)) {
+                    items(Month.entries) { month ->
+                        Text(
+                            YearMonth.of(year, month).format(monthFormat).capitalized(), Modifier.padding(top = 16.dp, bottom = 4.dp),
+                            style = MaterialTheme.typography.titleSmall,
+                        )
+                        val blanks = LocalDate.of(year, month, 1).dayOfWeek.ordinal
+                        for (week in (List(blanks) { null } + (1..month.maxLength())).chunked(7)) Row {
+                            for (n in week) if (n == null) Spacer(Modifier.width(38.dp)) else {
+                                val day = MonthDay.of(month, n)
+                                IconToggleButton(
+                                    day in days, { days = if (it) days + day else (days - day).ifEmpty { days } },
+                                    Modifier.size(38.dp, 40.dp).semantics { contentDescription = day.format(monthDayFormat) },
+                                    colors = IconButtonDefaults.iconToggleButtonColors(checkedContainerColor = MaterialTheme.colorScheme.secondaryContainer),
+                                ) { Text("$n", style = MaterialTheme.typography.bodyMedium) }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { DialogButtons(onClose, { onPick(days) }, onDelete) },
     )
 }
 
@@ -1248,7 +1321,8 @@ private class ScheduleDraft(initial: Schedule) {
     var schedule by mutableStateOf(initial.parts.firstOrNull() ?: initial)
     var number by mutableStateOf(if (schedule.picksDays) "1" else "${schedule.every}")
     var weekdays by mutableLongStateOf(if (schedule.repeat == Repeat.WEEKDAYS) schedule.every else 1L shl schedule.start.dayOfWeek.ordinal)
-    var monthDays by mutableLongStateOf(if (schedule.repeat == Repeat.MONTHDAYS) schedule.every else 1L shl schedule.start.dayOfMonth - 1)
+    var monthDays by mutableLongStateOf(if (schedule.repeat == Repeat.MONTHDAYS) schedule.every else schedule.daysOfMonth)
+    var yearDays by mutableStateOf(schedule.yearDays.ifEmpty { setOf(MonthDay.from(schedule.start)) })
 
     /** For DATES. Begins with one line for the other settings. */
     var dates by mutableStateOf(initial.dates.ifEmpty { mapOf(maxOf(initial.start, LocalDate.now()) to initial.times) })
@@ -1270,11 +1344,13 @@ private class ScheduleDraft(initial: Schedule) {
             dates = emptyMap(),
             times = if (schedule.repeat == Repeat.ONCE) schedule.times.take(1) else schedule.times,
             every = when (schedule.repeat) {
-                Repeat.ONCE, Repeat.DATES -> 1
+                Repeat.ONCE, Repeat.DATES, Repeat.YEARDAYS -> 1
                 Repeat.WEEKDAYS -> weekdays
                 Repeat.MONTHDAYS -> monthDays
-                else -> number.toInterval()
+                Repeat.DAYS, Repeat.MONTHS -> number.toInterval()
             },
+            monthDays = if (schedule.repeat == Repeat.MONTHS) monthDays else 0,
+            yearDays = if (schedule.repeat == Repeat.YEARDAYS) yearDays else emptySet(),
         )
 
     var parts: List<Schedule>
@@ -1285,15 +1361,17 @@ private class ScheduleDraft(initial: Schedule) {
             when (first.repeat) {
                 Repeat.WEEKDAYS -> weekdays = first.every
                 Repeat.MONTHDAYS -> monthDays = first.every
+                Repeat.YEARDAYS -> yearDays = first.yearDays
                 else -> number = "${first.every}"
             }
+            if (first.repeat == Repeat.MONTHS) monthDays = first.daysOfMonth
             // Offsets count from the first part, so after it was removed the others must not begin before the new one.
             more[first.repeat] = parts.drop(1).map {
                 if (it.repeat == Repeat.DAYS && it.start < first.start) it.copy(start = it.nextAfter(first.start.minusDays(1))!!) else it
             }
         }
 
-    /** Takes the other parts along, except that those of MONTHS have a date of their own. */
+    /** Takes the other parts along, except that those of MONTHS have a month of their own. */
     fun startOn(date: LocalDate) {
         val days = ChronoUnit.DAYS.between(schedule.start, date)
         if (schedule.repeat != Repeat.MONTHS) more[schedule.repeat] = more[schedule.repeat].orEmpty().map { it.copy(start = it.start.plusDays(days)) }
@@ -1352,6 +1430,7 @@ private fun ScheduleFields(draft: ScheduleDraft) {
     val names = mapOf(
         Repeat.ONCE to stringResource(R.string.once), Repeat.DATES to stringResource(R.string.several_times), Repeat.DAYS to stringResource(R.string.every_n_days), Repeat.WEEKDAYS to stringResource(R.string.days_of_week),
         Repeat.MONTHDAYS to stringResource(R.string.days_of_month), Repeat.MONTHS to stringResource(R.string.every_n_months),
+        Repeat.YEARDAYS to stringResource(R.string.days_of_year),
     )
     val once = schedule.repeat == Repeat.ONCE
     val flexible = draft.flexible && !once
@@ -1379,12 +1458,24 @@ private fun ScheduleFields(draft: ScheduleDraft) {
         schedule.repeat == Repeat.DATES -> DatesField(draft.dates, withTimes = flexible) { draft.dates = it }
         flexible -> PartsField(draft.parts) { draft.parts = it }
         schedule.repeat == Repeat.WEEKDAYS -> WeekdaysField(draft.weekdays) { draft.weekdays = it }
-        schedule.repeat == Repeat.MONTHDAYS -> MonthDaysField(draft.monthDays) { draft.monthDays = it }
+        schedule.repeat == Repeat.MONTHDAYS || schedule.repeat == Repeat.MONTHS -> MonthDaysField(draft.monthDays) { draft.monthDays = it }
+        schedule.repeat == Repeat.YEARDAYS -> IconRow(R.drawable.ic_calendar, stringResource(R.string.on_days)) {
+            var picking by remember { mutableStateOf(false) }
+            ValueText(draft.result.daysText()) { picking = true }
+            if (picking) YearDaysDialog(draft.yearDays, { picking = false }) {
+                draft.yearDays = it
+                picking = false
+            }
+        }
     }
     // Once begun, a schedule without an interval no longer depends on its start. Dates and flexible months have theirs in the lines.
-    val interval = !schedule.picksDays && draft.result.let { listOf(it) + it.parts }.any { it.every != 1L || it.repeat == Repeat.MONTHS }
-    if (schedule.repeat != Repeat.DATES && !(flexible && schedule.repeat == Repeat.MONTHS) && (schedule.start > LocalDate.now() || interval)) {
-        DatePick(schedule.start, draft::startOn) { text, open -> IconRow(R.drawable.ic_calendar, stringResource(R.string.starting)) { ValueText(text, open) } }
+    if (schedule.repeat == Repeat.MONTHS) {
+        if (!flexible) StartMonthRow(schedule.start, draft::startOn)
+    } else if (schedule.repeat != Repeat.DATES) {
+        val interval = schedule.repeat == Repeat.DAYS && draft.result.let { listOf(it) + it.parts }.any { it.every != 1L }
+        if (schedule.start > LocalDate.now() || interval) DatePick(schedule.start, draft::startOn) { text, open ->
+            IconRow(R.drawable.ic_calendar, stringResource(R.string.starting)) { ValueText(text, open) }
+        }
     }
     SwitchRow(stringResource(R.string.flexible_timing), draft.flexible, indent = 0.dp, draft::makeFlexible)
 }

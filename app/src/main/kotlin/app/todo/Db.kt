@@ -8,6 +8,7 @@ import android.database.sqlite.SQLiteOpenHelper
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
+import java.time.MonthDay
 
 enum class State { ACTIVE, DONE, SKIPPED, MISSED }
 
@@ -47,7 +48,7 @@ private const val TASK_COLUMNS = "id, name, date, time, state, comment, created_
 data class Deletion(val id: Long, val name: String, val isBlock: Boolean, val at: LocalDateTime)
 
 // shortcut: queries run on the main thread, move them off it if the list ever reaches many thousands of tasks
-class Db(context: Context, name: String?) : SQLiteOpenHelper(context, name, null, 10) {
+class Db(context: Context, name: String?) : SQLiteOpenHelper(context, name, null, 11) {
     companion object {
         private var instance: Db? = null
         fun get(context: Context) = instance ?: Db(context.applicationContext, "todo.db").also { instance = it }
@@ -70,6 +71,7 @@ class Db(context: Context, name: String?) : SQLiteOpenHelper(context, name, null
         addDeletedAt(db)
         addThreadComment(db)
         addParts(db)
+        addDays(db)
     }
 
     /** Deleted blocks and threads keep their row, and with it their tasks, so that they can be restored. */
@@ -83,9 +85,14 @@ class Db(context: Context, name: String?) : SQLiteOpenHelper(context, name, null
         db.execSQL("UPDATE task SET comment_synced = 1 WHERE comment = ''")
     }
 
-    /** Of flexible timing: "every start time,time" for each part, with semicolons between them. */
+    /** Of flexible timing: "every start time,time days" for each part, with semicolons between them. */
     private fun addParts(db: SQLiteDatabase) {
         for (table in listOf("block", "thread")) db.execSQL("ALTER TABLE $table ADD COLUMN parts TEXT NOT NULL DEFAULT ''")
+    }
+
+    /** The mask of MONTHS, or the days of YEARDAYS with commas. */
+    private fun addDays(db: SQLiteDatabase) {
+        for (table in listOf("block", "thread")) db.execSQL("ALTER TABLE $table ADD COLUMN days TEXT NOT NULL DEFAULT ''")
     }
 
     private fun addTaskTime(db: SQLiteDatabase) {
@@ -157,7 +164,8 @@ class Db(context: Context, name: String?) : SQLiteOpenHelper(context, name, null
         }
         if (oldVersion < 8) addDeletedAt(db)
         if (oldVersion < 9) addThreadComment(db)
-        addParts(db)
+        if (oldVersion < 10) addParts(db)
+        addDays(db)
     }
 
     private fun <T> query(sql: String, vararg args: Any, read: (Cursor) -> T): List<T> =
@@ -165,28 +173,31 @@ class Db(context: Context, name: String?) : SQLiteOpenHelper(context, name, null
 
     private fun exists(sql: String, vararg args: Any) = query(sql, *args) { true }.isNotEmpty()
 
-    fun blocks() = query("SELECT id, name, time, start, repeat, every, parts FROM block WHERE deleted_at IS NULL ORDER BY position, id") {
+    fun blocks() = query("SELECT id, name, time, start, repeat, every, parts, days FROM block WHERE deleted_at IS NULL ORDER BY position, id") {
         Block(it.getLong(0), it.getString(1), readSchedule(it, 2))
     }
 
     private fun readSchedule(c: Cursor, i: Int): Schedule {
         val repeat = Repeat.valueOf(c.getString(i + 2))
-        fun simple(every: String, start: String, times: String) =
-            Schedule(times.split(",").map(LocalTime::parse), LocalDate.parse(start), repeat, every.toLong())
+        fun simple(every: String, start: String, times: String, days: String) = Schedule(
+            times.split(",").map(LocalTime::parse), LocalDate.parse(start), repeat, every.toLong(),
+            monthDays = if (repeat == Repeat.MONTHS && days.isNotEmpty()) days.toLong() else 0,
+            yearDays = if (repeat == Repeat.YEARDAYS) days.split(",").map(MonthDay::parse).toSet() else emptySet(),
+        )
         val parts = c.getString(i + 4)
         return when {
-            parts.isNotEmpty() -> together(parts.split(";").map { part -> part.split(" ").let { (every, start, times) -> simple(every, start, times) } })
+            parts.isNotEmpty() -> together(parts.split(";").map { part -> part.split(" ").let { simple(it[0], it[1], it[2], it.getOrElse(3) { "" }) } })
             repeat == Repeat.DATES -> onDates(c.getString(i).split(",").map(LocalDateTime::parse).groupBy({ it.toLocalDate() }, { it.toLocalTime() }))
-            else -> simple(c.getString(i + 3), c.getString(i + 1), c.getString(i))
+            else -> simple(c.getString(i + 3), c.getString(i + 1), c.getString(i), c.getString(i + 5))
         }
     }
 
     /** Those of a deleted block count as having none, but return to it if it is restored. */
     fun threads() = query(
-        "SELECT id, name, (SELECT id FROM block WHERE id = block_id AND deleted_at IS NULL), time, start, repeat, every, parts, comment " +
+        "SELECT id, name, (SELECT id FROM block WHERE id = block_id AND deleted_at IS NULL), time, start, repeat, every, parts, days, comment " +
             "FROM thread WHERE deleted_at IS NULL ORDER BY id",
     ) {
-        TaskThread(it.getLong(0), it.getString(1), if (it.isNull(2)) null else it.getLong(2), readSchedule(it, 3), it.getString(8))
+        TaskThread(it.getLong(0), it.getString(1), if (it.isNull(2)) null else it.getLong(2), readSchedule(it, 3), it.getString(9))
     }
 
     private fun readTask(c: Cursor) = Task(
@@ -289,8 +300,11 @@ class Db(context: Context, name: String?) : SQLiteOpenHelper(context, name, null
         put("start", "${schedule.start}")
         put("repeat", schedule.repeat.name)
         put("every", schedule.every)
-        put("parts", schedule.parts.joinToString(";") { "${it.every} ${it.start} ${it.times.joinToString(",")}" })
+        put("parts", schedule.parts.joinToString(";") { "${it.every} ${it.start} ${it.times.joinToString(",")} ${it.daysColumn}" })
+        put("days", schedule.daysColumn)
     }
+
+    private val Schedule.daysColumn get() = if (monthDays != 0L) "$monthDays" else yearDays.joinToString(",")
 
     /** Gives a block the place of another one; those in between shift by one. */
     fun moveBlock(id: Long, target: Long) = transaction {

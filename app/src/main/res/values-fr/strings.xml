@@ -46,7 +46,6 @@
     <string name="once_on">Une fois le</string>
     <string name="on_date">Le</string>
     <string name="on_days">Les jours</string>
-    <string name="on_day">Le jour</string>
     <string name="repeat">Répéter</string>
     <string name="daily">tous les jours</string>
     <string name="monthly">tous les mois</string>
@@ -60,6 +59,10 @@
     <string name="flexible_timing">Horaires flexibles</string>
     <string name="offset_days">Décalage en jours</string>
     <string name="add_repeat">Ajouter une répétition</string>
+    <string name="days_of_year">Jours de l\'année</string>
+    <string name="yearly">tous les ans</string>
+    <string name="date_month_day">d MMM</string>
+    <string name="date_month">LLLL yyyy</string>
     <string name="add_time">Ajouter une heure</string>
     <string name="add_date">Ajouter une date</string>
     <string name="change_date">Modifier la date</string>

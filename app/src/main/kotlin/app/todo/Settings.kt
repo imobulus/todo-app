@@ -53,6 +53,10 @@ lateinit var dateFormat: DateTimeFormatter
     private set
 lateinit var dateYearFormat: DateTimeFormatter
     private set
+lateinit var monthDayFormat: DateTimeFormatter
+    private set
+lateinit var monthFormat: DateTimeFormatter
+    private set
 lateinit var momentFormat: DateTimeFormatter
     private set
 
@@ -77,6 +81,8 @@ fun loadSettings(context: Context) {
     val year = texts.getString(R.string.date_year)
     dateFormat = DateTimeFormatter.ofPattern(texts.getString(R.string.date_day), textLocale)
     dateYearFormat = DateTimeFormatter.ofPattern(year, textLocale)
+    monthDayFormat = DateTimeFormatter.ofPattern(texts.getString(R.string.date_month_day), textLocale)
+    monthFormat = DateTimeFormatter.ofPattern(texts.getString(R.string.date_month), textLocale)
     momentFormat = DateTimeFormatter.ofPattern("$year, HH:mm", textLocale)
 }
 

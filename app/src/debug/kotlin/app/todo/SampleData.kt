@@ -9,6 +9,7 @@ import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
+import java.time.MonthDay
 import kotlin.random.Random
 
 /** Replaces everything in the test app with sample data and opens it. Not part of the release. */
@@ -66,6 +67,9 @@ private fun fill(db: Db, now: LocalDateTime) {
         "Vet on several dates",
         onDates(mapOf(today.minusDays(20) to at(15), today.minusDays(6) to at(9, 17), today.plusDays(1) to at(11), today.plusDays(14) to at(9, 17))),
     )
+    thread("Last day of every 3 months", Schedule(at(17), first, Repeat.MONTHS, 3, monthDays = bits(LAST_DAY_BIT)))
+    val holidays = setOf(MonthDay.of(1, 1), MonthDay.of(2, 29), MonthDay.from(today), MonthDay.from(today.plusDays(3)))
+    thread("Some days of the year", Schedule(at(9), first, Repeat.YEARDAYS, yearDays = holidays))
     fun part(repeat: Repeat, every: Long, hour: Int, start: LocalDate = first) = Schedule(at(hour), start, repeat, every)
     thread("Flexible: workdays early, weekend late", together(listOf(part(Repeat.WEEKDAYS, 0b0011111, 7), part(Repeat.WEEKDAYS, 0b1100000, 10))))
     thread("Flexible: two days out of three", together(listOf(part(Repeat.DAYS, 3, 8), part(Repeat.DAYS, 3, 20, first.plusDays(1)))))
