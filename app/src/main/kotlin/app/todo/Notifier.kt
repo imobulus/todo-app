@@ -83,6 +83,15 @@ fun refresh(context: Context) {
     }
 }
 
+/** Ends a snooze, or the choice of one, and brings the notification back. */
+fun unsnooze(context: Context) {
+    context.getSharedPreferences("notifier", Context.MODE_PRIVATE).edit {
+        remove("choiceUntil")
+        remove("snoozeUntil")
+    }
+    refresh(context)
+}
+
 @Suppress("MissingPermission") // without the permission notify() does nothing, and the task list says so
 private fun notify(context: Context, manager: NotificationManagerCompat, due: List<Item>, alert: Boolean, choosing: Boolean) {
     val texts = context.localized()

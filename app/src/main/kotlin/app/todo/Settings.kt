@@ -104,7 +104,7 @@ fun SettingsScreen(close: () -> Unit) {
             SwitchRow(stringResource(R.string.persistent_notification), persistentNotification) {
                 persistentNotification = it
                 prefs(context).edit { putBoolean("persistentNotification", it) }
-                refresh(context)
+                unsnooze(context)
             }
             Row(
                 Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 16.dp, end = 8.dp),
