@@ -1063,7 +1063,7 @@ private fun PartsField(parts: List<Schedule>, onChange: (List<Schedule>) -> Unit
     val first = parts.first()
     fun with(i: Int, part: Schedule) = onChange(parts.take(i) + part + parts.drop(i + 1))
     parts.forEachIndexed { i, part ->
-        IconRow(R.drawable.ic_repeat, stringResource(R.string.repeat)) {
+        IconRow(R.drawable.ic_calendar, stringResource(R.string.repeat)) {
             FlowRow(itemVerticalAlignment = Alignment.CenterVertically) {
                 val from = if (part.repeat == Repeat.MONTHS) "  " + part.start.format(dateYearFormat) else ""
                 ValueText(part.daysText(part.offsetFrom(first.start)) + from) { editing = i }
@@ -1084,9 +1084,9 @@ private fun PartsField(parts: List<Schedule>, onChange: (List<Schedule>) -> Unit
     }
 }
 
-/** What a part added after this one begins with: the first day that no other has, or a day later. */
+/** What a part added after this one begins with: the first day that no other has, or no offset. */
 private fun Schedule.next(parts: List<Schedule>): Schedule {
-    if (!picksDays) return copy(start = start.plusDays(1))
+    if (!picksDays) return copy(start = parts.first().start)
     val used = parts.fold(0L) { mask, part -> mask or part.every }
     return copy(every = 1L shl ((if (repeat == Repeat.WEEKDAYS) 0..6 else MONTH_DAYS).firstOrNull { !used.hasBit(it) } ?: 0))
 }
