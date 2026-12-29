@@ -66,6 +66,7 @@
     <string name="overdue">Ещё с прошлых дней</string>
     <string name="task_at">Задача: %s</string>
     <string name="schedule">Расписание</string>
+    <string name="as_block">Расписание как у блока</string>
     <string name="exceptions">Исключения</string>
     <string name="back_to_schedule">Вернуть по расписанию</string>
     <string name="add_time">Добавить время</string>

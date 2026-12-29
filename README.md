@@ -19,7 +19,7 @@ Android to-do list with blocks, repeating tasks and one sticky notification. Eve
 - The main list shows those same tasks. Below it, the flag opens what was completed today (days run from 04:00) and the clock opens today's upcoming tasks.
 - A red clock marks tasks that were due before today.
 - A ticked task keeps its place until the app is next opened.
-- New tasks in a block start with its schedule. When that changes, tasks that still match it follow; "All tasks" shows only where a task differs.
+- New tasks in a block are linked to its schedule and follow it when it changes. Changing a task's own schedule, or moving it to another block, ends that; "Same schedule as the block" in its window links it again. "All tasks" shows the schedule of a task only if it is not linked, and then only what differs.
 - Tap a task or block for its actions. Hold a task and drag it onto a block, or above all blocks for none (its schedule stays). Hold a block's name to rearrange blocks.
 
 ## Languages

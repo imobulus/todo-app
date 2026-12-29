@@ -119,7 +119,7 @@ private fun readableMillis(millis: Long) =
 /** Adds a task to a block, on the block's schedule. */
 private fun addThread(db: Db, context: Context, name: String, block: Block): Item? {
     val now = LocalDateTime.now()
-    val id = db.save(TaskThread(name = name, blockId = block.id, schedule = block.schedule.forNewThread(now.toLocalDate())), now)
+    val id = db.save(TaskThread(name = name, blockId = block.id, schedule = block.schedule.forThread(now.toLocalDate()), linked = true), now)
     refresh(context)
     return db.items(now).find { it.thread?.id == id }
 }
@@ -941,7 +941,10 @@ fun AllScreen(cross: () -> Float, go: (Screen) -> Unit) {
 
     @Composable
     fun ThreadRow(thread: TaskThread, block: Block? = null) = ListItem(
-        supportingContent = { ScheduleLine(thread.schedule, block?.schedule, finished[thread.id]) },
+        supportingContent = {
+            val task = finished[thread.id]
+            if (block == null || !thread.linked) ScheduleLine(thread.schedule, block?.schedule, task) else if (task != null) StateText(task.state, "")
+        },
         colors = ListItemDefaults.colors(containerColor = Color.Transparent), // lets the drop highlight show
         modifier = Modifier.dragRow(drag, Dragged(thread.id, isBlock = false), thread.name).clickable { go(Screen.EditThread(thread, null, Screen.All)) }
             .padding(start = FOLD_WIDTH + TASK_INDENT - 16.dp),
@@ -1716,7 +1719,10 @@ fun EditThreadScreen(original: TaskThread, task: Task?, close: () -> Unit) {
     val ownComments = remember {
         tasks.filter { it.date >= LocalDate.now() && !it.commentSynced }.groupBy { it.date }.mapValues { (_, day) -> day.associate { it.time to it.comment } }
     }
-    val draft = remember { ScheduleDraft(original.schedule, ownComments) }
+    val block = remember { db.blocks().find { it.id == original.blockId } }
+    var draft by remember { mutableStateOf(ScheduleDraft(original.schedule, ownComments)) }
+    /** The schedule that follows the block. Once it is changed here it no longer does. */
+    var linkedTo by remember { mutableStateOf(draft.result.takeIf { original.linked }) }
     var state by remember { mutableStateOf(task?.state ?: State.ACTIVE) }
     var comment by remember { mutableStateOf(task?.comment.orEmpty()) }
     var synced by remember { mutableStateOf(task?.commentSynced == true) }
@@ -1731,7 +1737,7 @@ fun EditThreadScreen(original: TaskThread, task: Task?, close: () -> Unit) {
         name, { name = it },
         onSave = {
             task?.saveChanges(db, state, if (synced) task.comment else comment) // a synced one follows when the thread is saved
-            val edited = original.copy(name = name.trim().ifEmpty { original.name }, schedule = draft.result, comment = threadComment.trim())
+            val edited = original.copy(name = name.trim().ifEmpty { original.name }, schedule = draft.result, comment = threadComment.trim(), linked = draft.result == linkedTo)
                 .copy(exceptions = db.threads().find { it.id == original.id }?.exceptions.orEmpty().changed().mapValues { (_, tasks) ->
                     // The comment of this task may have been changed above.
                     if (task == null || synced || comment.trim() == task.comment) tasks
@@ -1778,6 +1784,10 @@ fun EditThreadScreen(original: TaskThread, task: Task?, close: () -> Unit) {
             },
             stringResource(if (once) R.string.comment else R.string.thread_comment), R.drawable.ic_repeat.takeIf { !once },
         )
+        if (block != null) SwitchRow(stringResource(R.string.as_block), draft.result == linkedTo, indent = 0.dp) {
+            if (it) draft = ScheduleDraft(block.schedule.forThread(LocalDate.now(), since = original.schedule.start), ownComments)
+            linkedTo = draft.result.takeIf { _ -> it }
+        }
         ScheduleFields(draft, threadComment.trim())
         if (!once && draft.schedule.repeat != Repeat.DATES) ExceptionsField(
             original.copy(schedule = draft.result, comment = threadComment.trim(), exceptions = original.exceptions.changed()), original, tasks,

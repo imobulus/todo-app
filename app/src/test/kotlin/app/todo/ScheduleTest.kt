@@ -30,10 +30,9 @@ class ScheduleTest {
 
         val simple = task("2026-01-05", Repeat.WEEKDAYS, 0b1)
         assertEquals(simple, together(listOf(simple)))
-        val today = d("2026-01-20")
-        assertEquals(week, simple.follow(simple, week, today))
-        assertEquals(simple, week.follow(week, simple, today))
-        assertEquals(days, days.follow(simple, week, today))
+
+        // The first part, from the 10th on, is next on the 22nd, and the other one on the 20th.
+        assertEquals(listOf(d("2026-01-20"), d("2026-01-22")), days.forThread(d("2026-01-20")).parts.map { it.start })
     }
 
     private fun Schedule.next(day: String, n: Int) = generateSequence(nextAfter(d(day))) { nextAfter(it) }.take(n).joinToString(" ")
@@ -83,17 +82,33 @@ class ScheduleTest {
         assertEquals(at("2026-01-11T04:00"), dayStart(at("2026-01-11T04:00")))
     }
 
-    @Test fun threadsFollowTheirBlockWhereTheyMatchIt() {
+    @Test fun linkedThreadsBeginWhenTheyAreAdded() {
+        val today = d("2026-01-21") // a Wednesday
+        fun first(block: Schedule) = block.forThread(today).let { it.lastOn(today) ?: it.nextAfter(today) }
+        assertEquals(d("2026-01-26"), first(task("2026-01-05", Repeat.WEEKDAYS, 0b1)))
+        assertEquals(d("2026-02-01"), first(task("2026-01-05", Repeat.MONTHDAYS, 0b1)))
+        assertEquals(d("2026-02-05"), first(task("2026-01-05", Repeat.MONTHS)))
+        assertEquals(d("2026-03-05"), first(task("2026-01-05", Repeat.MONTHS, 2)))
+        assertEquals(d("2026-01-23"), first(task("2026-01-05", Repeat.DAYS, 3)))
+        assertEquals(today, first(task("2026-01-05", Repeat.DAYS)))
+        assertEquals(today, first(task("2026-01-05", Repeat.ONCE)))
+        assertEquals(d("2026-01-25"), first(onDates(listOf("2026-01-05", "2026-01-25").associate { d(it) to listOf(evening) })))
+        assertEquals(d("2026-02-02"), first(task("2026-02-01", Repeat.WEEKDAYS, 0b1))) // the block begins later
+
+        // The 31st is not lost by beginning in a shorter month.
+        assertEquals("2026-02-28 2026-03-31", task("2026-01-31", Repeat.MONTHS).forThread(d("2026-02-10")).next("2026-02-10", 2))
+        // One that has begun keeps its open task when only the time changes.
+        assertEquals(d("2026-01-19"), task("2026-01-05", Repeat.WEEKDAYS, 0b1).forThread(today, since = d("2026-01-12")).lastOn(today))
+    }
+
+    @Test fun sameDaysWhateverTheStart() {
         val today = d("2026-01-20")
-        val old = task("2026-01-10", Repeat.DAYS)
-        val new = Schedule(listOf(LocalTime.of(8, 0), evening), d("2026-01-01"), Repeat.WEEKDAYS, 0b11)
-        assertEquals(new, old.copy(start = d("2026-01-15")).follow(old, new, today))
-        assertEquals(old.copy(repeat = Repeat.DAYS, every = 3, times = new.times), old.copy(every = 3).follow(old, new, today))
-        assertEquals(new.copy(times = listOf(LocalTime.NOON)), old.copy(times = listOf(LocalTime.NOON)).follow(old, new, today))
-        val once = task("2026-01-20", Repeat.ONCE)
-        assertEquals(listOf(LocalTime.NOON), old.copy(times = listOf(LocalTime.NOON, evening)).follow(old, once, today).times)
-        assertEquals(false, old.sameDays(old.copy(start = d("2026-02-01")), today))
-        assertEquals(today, task("2026-01-10", Repeat.ONCE).forNewThread(today).start)
+        for (block in listOf(task("2026-01-05", Repeat.WEEKDAYS, 0b1), task("2026-01-31", Repeat.MONTHS, 2), task("2026-01-05", Repeat.DAYS, 3)))
+            assertEquals(true, block.sameDays(block.forThread(today), today))
+        val third = task("2026-01-05", Repeat.DAYS, 3)
+        assertEquals(false, third.sameDays(third.copy(start = d("2026-01-06")), today))
+        assertEquals(false, third.sameDays(third.copy(start = d("2026-02-04")), today))
+        assertEquals(false, task("2026-01-05", Repeat.ONCE).sameDays(task("2026-01-06", Repeat.ONCE), today))
     }
 
     @Test fun everyThreeDays() {

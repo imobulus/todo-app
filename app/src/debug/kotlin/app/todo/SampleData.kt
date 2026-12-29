@@ -45,7 +45,7 @@ private fun fill(db: Db, now: LocalDateTime) {
     fun bits(vararg bits: Int) = bits.fold(0L) { mask, bit -> mask or (1L shl bit) }
     fun block(name: String, schedule: Schedule) = Block(db.save(Block(name = name, schedule = schedule), created), name, schedule)
     fun thread(name: String, schedule: Schedule, block: Block? = null, comment: String = "") =
-        db.save(TaskThread(name = name, blockId = block?.id, schedule = schedule, comment = comment), created)
+        db.save(TaskThread(name = name, blockId = block?.id, schedule = schedule, comment = comment, linked = schedule == block?.schedule), created)
     fun once(date: LocalDate, hour: Int) = Schedule(at(hour), date)
 
     val workdays = Schedule(at(9), first, Repeat.WEEKDAYS, bits(*(DayOfWeek.MONDAY.ordinal..DayOfWeek.FRIDAY.ordinal).toList().toIntArray()))

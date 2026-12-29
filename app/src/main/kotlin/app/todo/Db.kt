@@ -55,7 +55,7 @@ private const val TASK_COLUMNS = "id, name, date, time, state, comment, created_
 data class Deletion(val id: Long, val name: String, val isBlock: Boolean, val at: LocalDateTime)
 
 // shortcut: queries run on the main thread, move them off it if the list ever reaches many thousands of tasks
-class Db(context: Context, name: String?) : SQLiteOpenHelper(context, name, null, 13) {
+class Db(context: Context, name: String?) : SQLiteOpenHelper(context, name, null, 14) {
     companion object {
         private var instance: Db? = null
         fun get(context: Context) = instance ?: Db(context.applicationContext, "todo.db").also { instance = it }
@@ -81,6 +81,7 @@ class Db(context: Context, name: String?) : SQLiteOpenHelper(context, name, null
         addDays(db)
         addExceptions(db)
         addFinalAt(db)
+        addLinked(db)
     }
 
     /** The days on which the tasks of a thread are not those of its schedule but the ones that the task table has. */
@@ -113,6 +114,23 @@ class Db(context: Context, name: String?) : SQLiteOpenHelper(context, name, null
     private fun addTaskTime(db: SQLiteDatabase) {
         db.execSQL("ALTER TABLE task ADD COLUMN time TEXT NOT NULL DEFAULT '04:00'")
         db.execSQL("UPDATE task SET time = (SELECT time FROM thread WHERE id = thread_id) WHERE thread_id IS NOT NULL")
+    }
+
+    private fun addLinked(db: SQLiteDatabase) = db.execSQL("ALTER TABLE thread ADD COLUMN linked INTEGER NOT NULL DEFAULT 0")
+
+    /** Version 13 compared the schedules every time. Those that are the same as in the block become linked. */
+    private fun linkMatching(db: SQLiteDatabase) {
+        val columns = listOf("time", "start", "repeat", "every", "parts", "days")
+        val sql = "SELECT thread.id, ${columns.joinToString { "thread.$it" }}, ${columns.joinToString { "block.$it" }} FROM thread JOIN block ON block.id = block_id"
+        val same = db.rawQuery(sql, null).use { c ->
+            buildList {
+                while (c.moveToNext()) {
+                    val (own, block) = listOf(1, 7).map { readSchedule(c, it) }
+                    if (own.times == block.times && own.sameDays(block, LocalDate.now())) add(c.getLong(0))
+                }
+            }
+        }
+        for (id in same) db.execSQL("UPDATE thread SET linked = 1 WHERE id = ?", arrayOf<Any>(id))
     }
 
     /** In place of changed_at, which active tasks had as well. A new table, as old Android versions cannot rename or drop columns. */
@@ -201,6 +219,10 @@ class Db(context: Context, name: String?) : SQLiteOpenHelper(context, name, null
         if (oldVersion < 11) addDays(db)
         addExceptions(db)
         if (oldVersion < 13) addFinalAt(db)
+        if (oldVersion < 14) {
+            addLinked(db)
+            linkMatching(db)
+        }
     }
 
     private fun <T> query(sql: String, vararg args: Any, read: (Cursor) -> T): List<T> =
@@ -240,10 +262,10 @@ class Db(context: Context, name: String?) : SQLiteOpenHelper(context, name, null
     }
 
     private fun threadsWithoutExceptions() = query(
-        "SELECT id, name, (SELECT id FROM block WHERE id = block_id AND deleted_at IS NULL), time, start, repeat, every, parts, days, comment " +
+        "SELECT id, name, (SELECT id FROM block WHERE id = block_id AND deleted_at IS NULL), time, start, repeat, every, parts, days, comment, linked " +
             "FROM thread WHERE deleted_at IS NULL ORDER BY id",
     ) {
-        TaskThread(it.getLong(0), it.getString(1), if (it.isNull(2)) null else it.getLong(2), readSchedule(it, 3), it.getString(9))
+        TaskThread(it.getLong(0), it.getString(1), if (it.isNull(2)) null else it.getLong(2), readSchedule(it, 3), it.getString(9), linked = it.getInt(10) == 1)
     }
 
     private fun readTask(c: Cursor) = Task(
@@ -327,7 +349,7 @@ class Db(context: Context, name: String?) : SQLiteOpenHelper(context, name, null
         for (id in ids) execSQL("UPDATE task SET comment = ?, comment_synced = 0 WHERE id = ? AND comment <> ?", arrayOf<Any>(comment, id, comment))
     }
 
-    /** Threads that have the block's schedule follow it. Call [generate] afterwards. */
+    /** Threads that are linked to the block follow its schedule. Call [generate] afterwards. */
     fun save(block: Block, now: LocalDateTime): Long = transaction {
         val old = blocks().find { it.id == block.id }?.schedule
         val id = put("block", block.id, ContentValues().apply {
@@ -335,8 +357,8 @@ class Db(context: Context, name: String?) : SQLiteOpenHelper(context, name, null
             put(block.schedule)
             if (old == null) put("position", query("SELECT ifnull(max(position) + 1, 0) FROM block") { it.getInt(0) }.single())
         })
-        if (old != null && old != block.schedule) for (thread in threads()) if (thread.blockId == id) {
-            save(thread.copy(schedule = thread.schedule.follow(old, block.schedule, now.toLocalDate())), now)
+        if (old != null && old != block.schedule) for (thread in threads()) if (thread.blockId == id && thread.linked) {
+            save(thread.copy(schedule = block.schedule.forThread(now.toLocalDate(), since = thread.schedule.start)), now)
         }
         id
     }
@@ -361,9 +383,9 @@ class Db(context: Context, name: String?) : SQLiteOpenHelper(context, name, null
         }
     }
 
-    /** Moves a thread to a block, or out of any with null. */
-    fun setBlock(threadId: Long, blockId: Long?) {
-        put("thread", threadId, ContentValues().apply { put("block_id", blockId) })
+    /** Moves a thread to a block, or out of any with null. It keeps its schedule, so it is not linked to a new block. */
+    fun setBlock(threadId: Long, blockId: Long?) = transaction {
+        execSQL("UPDATE thread SET linked = linked AND block_id IS ?1, block_id = ?1 WHERE id = ?2", arrayOf(blockId, threadId))
     }
 
     /** Makes the tasks of the days that are exceptions in [thread] those that it has there. Finished ones stay as they are. */
@@ -399,6 +421,7 @@ class Db(context: Context, name: String?) : SQLiteOpenHelper(context, name, null
         val id = put("thread", edited.id, ContentValues().apply {
             put("name", edited.name)
             put("comment", edited.comment)
+            put("linked", edited.linked)
             if (edited.id == 0L) put("block_id", edited.blockId) // later only setBlock changes it
             put(schedule)
         })

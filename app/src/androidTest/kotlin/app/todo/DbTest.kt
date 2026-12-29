@@ -273,7 +273,7 @@ class DbTest {
         for (table in listOf("block", "thread")) db.writableDatabase.execSQL("ALTER TABLE $table DROP COLUMN deleted_at")
         dropThreadComment()
         toVersion12()
-        db.onUpgrade(db.writableDatabase, 6, 13)
+        db.onUpgrade(db.writableDatabase, 6, 14)
         assertEquals(listOf("21:00", "09:00", "09:00 21:00"), db.threads().map { it.schedule.times.joinToString(" ") })
         assertEquals(listOf("5 09:00 MISSED", "5 21:00 ACTIVE"), slots(open.id))
         assertEquals(listOf("5 09:00 ACTIVE", "5 21:00 DONE"), slots(ticked.id))
@@ -281,6 +281,7 @@ class DbTest {
     }
 
     private fun toVersion12() {
+        db.writableDatabase.execSQL("ALTER TABLE thread DROP COLUMN linked")
         db.writableDatabase.execSQL("ALTER TABLE task RENAME COLUMN final_at TO changed_at")
         db.writableDatabase.execSQL("UPDATE task SET changed_at = created_at WHERE changed_at IS NULL")
     }
@@ -307,7 +308,7 @@ class DbTest {
         db.deleteThread(add(Repeat.DAYS).id, at("2026-01-05T08:00"))
         dropThreadComment()
         toVersion12()
-        db.onUpgrade(db.writableDatabase, 8, 13)
+        db.onUpgrade(db.writableDatabase, 8, 14)
         assertEquals(1, db.deletions().size)
         db.save(db.threads().single().copy(comment = "new"), at("2026-01-05T08:00"))
         assertEquals(listOf("own", "new"), db.tasksOf(t.id).map { it.comment })
@@ -320,7 +321,7 @@ class DbTest {
         db.writableDatabase.execSQL("UPDATE thread SET parts = replace(parts, ' ;', ';')") // as version 10 wrote them
         dropColumn("days")
         toVersion12()
-        db.onUpgrade(db.writableDatabase, 10, 13)
+        db.onUpgrade(db.writableDatabase, 10, 14)
         assertEquals(listOf(monthly, both), db.threads())
         assertEquals(d("2026-03-31"), db.threads().first().schedule.nextAfter(d("2026-01-31")))
 
@@ -436,7 +437,7 @@ class DbTest {
         val old = add(Repeat.DAYS)
         dropParts()
         toVersion12()
-        db.onUpgrade(db.writableDatabase, 9, 13)
+        db.onUpgrade(db.writableDatabase, 9, 14)
         assertEquals(old, db.threads().single())
 
         // Monday at 9 and 21, Tuesday at 21
@@ -516,19 +517,52 @@ class DbTest {
         assertEquals(listOf(State.MISSED, State.DONE), db.history().map { it.state })
     }
 
-    @Test fun changingBlockScheduleMovesMatchingThreads() {
+    @Test fun onlyLinkedThreadsFollowTheirBlock() {
         val now = at("2026-01-05T08:00")
         val block = addBlock("b")
-        val same = add(Repeat.DAYS).also { db.setBlock(it.id, block.id) }
-        val other = add(Repeat.DAYS, every = 5).also { db.setBlock(it.id, block.id) }
-        val outside = add(Repeat.DAYS)
-        val new = block.schedule.copy(times = listOf(LocalTime.of(21, 0)), repeat = Repeat.WEEKDAYS, every = 0b1)
-        db.save(block.copy(name = "c", schedule = new), now)
-        val threads = db.threads().associate { it.id to it.schedule }
-        assertEquals(new, threads[same.id])
-        assertEquals(other.schedule.copy(times = listOf(LocalTime.of(21, 0))), threads[other.id])
-        assertEquals(outside.schedule, threads[outside.id])
+        fun thread(schedule: Schedule, linked: Boolean) = db.save(TaskThread(name = "t", blockId = block.id, schedule = schedule, linked = linked), now)
+        val linked = thread(block.schedule, linked = true)
+        val equal = thread(block.schedule, linked = false)
+        val noon = thread(block.schedule.copy(times = listOf(LocalTime.NOON)), linked = false)
+        val before = db.threads().associate { it.id to it.schedule }
+        fun schedules() = db.threads().associate { it.id to it.schedule }
+
+        val dates = onDates(mapOf(d("2026-01-06") to nine, d("2026-01-08") to nine))
+        db.save(block.copy(name = "c", schedule = dates), now)
+        assertEquals(before + (linked to dates), schedules())
         assertEquals(listOf("c"), db.blocks().map { it.name })
+
+        // The block passes through the schedule that one has on its own, which does not take it along.
+        db.save(block.copy(schedule = before.getValue(noon)), now)
+        val evening = block.schedule.copy(times = listOf(LocalTime.of(21, 0)))
+        db.save(block.copy(schedule = evening), now)
+        assertEquals(before + (linked to evening), schedules())
+        assertEquals(before[equal], schedules()[equal])
+    }
+
+    @Test fun movingToAnotherBlockEndsTheLink() {
+        val (a, b) = listOf("a", "b").map { addBlock(it) }
+        val id = db.save(TaskThread(name = "t", blockId = a.id, schedule = a.schedule, linked = true), at("2026-01-05T08:00"))
+        db.setBlock(id, a.id)
+        assertEquals(true, thread(id).linked)
+        db.setBlock(id, b.id)
+        assertEquals(b.id to false, thread(id).let { it.blockId to it.linked })
+        db.setBlock(id, null)
+        assertNull(thread(id).blockId)
+    }
+
+    @Test fun upgradeLinksThreadsWithTheScheduleOfTheirBlock() {
+        val block = addBlock("b")
+        val same = add(Repeat.DAYS, start = "2026-01-02")
+        val otherTime = add(Repeat.DAYS, times = twice)
+        val otherDays = add(Repeat.DAYS, every = 3)
+        for (t in listOf(same, otherTime, otherDays)) db.setBlock(t.id, block.id)
+        val outside = add(Repeat.DAYS)
+        db.writableDatabase.execSQL("ALTER TABLE thread DROP COLUMN linked")
+        db.onUpgrade(db.writableDatabase, 13, 14)
+        assertEquals(listOf(same.id), db.threads().filter { it.linked }.map { it.id })
+        assertEquals(4, db.threads().size)
+        assertEquals(outside, thread(outside.id))
     }
 
     @Test fun movingBlocks() {

@@ -66,6 +66,7 @@
     <string name="overdue">Zaległe</string>
     <string name="task_at">Zadanie: %s</string>
     <string name="schedule">Harmonogram</string>
+    <string name="as_block">Harmonogram jak w bloku</string>
     <string name="exceptions">Wyjątki</string>
     <string name="back_to_schedule">Wróć do harmonogramu</string>
     <string name="add_time">Dodaj godzinę</string>

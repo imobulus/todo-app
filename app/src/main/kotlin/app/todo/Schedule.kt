@@ -57,6 +57,8 @@ data class TaskThread(
      * ONCE has none. For DATES they have the times of the schedule, and are there because of a comment.
      */
     val exceptions: Map<LocalDate, List<Task>> = emptyMap(),
+    /** Whether [schedule] is that of the block and follows it. */
+    val linked: Boolean = false,
 ) {
     /** For a day that it has, see [lastOn]. */
     fun timesOn(date: LocalDate) = exceptions[date]?.run { map { it.time }.distinct().sorted() } ?: schedule.timesOn(date)
@@ -90,26 +92,33 @@ fun List<LocalTime>.notReplaced(date: LocalDate, now: LocalDateTime) = filterNot
 /** Once, right away. */
 fun onceAt(now: LocalDateTime) = Schedule(listOf(now.toLocalTime().withSecond(0).withNano(0)), now.toLocalDate())
 
-/** What a new thread takes over from its block. A one-time date that has passed becomes [today]. */
-fun Schedule.forNewThread(today: LocalDate) = if (repeat == Repeat.ONCE) copy(start = maxOf(start, today)) else this
+/**
+ * This schedule of a block as that of a thread linked to it, which has nothing from before the thread began [since] then.
+ * A one-time date that has passed becomes [today].
+ */
+fun Schedule.forThread(today: LocalDate, since: LocalDate = today): Schedule {
+    val from = minOf(since, today)
+    if (parts.isNotEmpty()) return together(
+        // The offsets of intervals count from the first part.
+        parts.map { it.forThread(today, since) }.let { if (repeat == Repeat.DAYS) it.sortedBy(Schedule::start) else it },
+    )
+    return when (repeat) {
+        Repeat.ONCE -> copy(start = maxOf(start, today))
+        Repeat.DATES -> dates.filterKeys { it >= from }.let { if (it.isEmpty()) this else onDates(it) }
+        // On a day of the schedule, which keeps the interval in step.
+        Repeat.DAYS -> copy(start = nextAfter(from.minusDays(1))!!)
+        Repeat.MONTHS -> copy(start = nextAfter(from.minusDays(1))!!, monthDays = daysOfMonth)
+        Repeat.WEEKDAYS, Repeat.MONTHDAYS, Repeat.YEARDAYS -> copy(start = maxOf(start, from))
+    }
+}
 
-/** Whether both fall on the same days. When a schedule without an interval started does not matter once it has. */
+/** Whether both fall on the same days from [today] on. */
 fun Schedule.sameDays(other: Schedule, today: LocalDate): Boolean {
     if (parts.isNotEmpty() || other.parts.isNotEmpty()) return repeat == other.repeat && parts.size == other.parts.size &&
         parts.zip(other.parts).all { (a, b) -> a.times == b.times && a.sameDays(b, today) }
-    val anyStart = picksDays || repeat == Repeat.YEARDAYS || repeat == Repeat.DAYS && every == 1L
     return repeat == other.repeat && every == other.every && dates == other.dates &&
         yearDays == other.yearDays && (repeat != Repeat.MONTHS || daysOfMonth == other.daysOfMonth) &&
-        (start == other.start || anyStart && start <= today && other.start <= today)
-}
-
-/** This schedule after its block's changed from [old] to [new]: whatever was the same as in the block follows. With flexible timing that is all or nothing. */
-fun Schedule.follow(old: Schedule, new: Schedule, today: LocalDate): Schedule {
-    if (listOf(this, old, new).any { it.parts.isNotEmpty() })
-        return if (sameDays(old, today) && times == old.times) new.forNewThread(today) else this
-    val days = if (sameDays(old, today)) new.forNewThread(today) else this
-    val all = if (times == old.times) new.times else times
-    return days.copy(times = if (days.repeat == Repeat.ONCE) all.take(1) else all)
+        (start == other.start || repeat != Repeat.ONCE && today.minusDays(1).let { nextAfter(it) == other.nextAfter(it) })
 }
 
 /** Days run from this hour, so an evening task ticked after midnight still counts for the evening. */

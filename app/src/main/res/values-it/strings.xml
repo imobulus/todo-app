@@ -66,6 +66,7 @@
     <string name="overdue">In ritardo</string>
     <string name="task_at">Attività di %s</string>
     <string name="schedule">Programma</string>
+    <string name="as_block">Stesso programma del blocco</string>
     <string name="exceptions">Eccezioni</string>
     <string name="back_to_schedule">Torna al programma</string>
     <string name="add_time">Aggiungi ora</string>
