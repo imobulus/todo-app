@@ -349,6 +349,14 @@ class Db(context: Context, name: String?) : SQLiteOpenHelper(context, name, null
         for (id in ids) execSQL("UPDATE task SET comment = ?, comment_synced = 0 WHERE id = ? AND comment <> ?", arrayOf<Any>(comment, id, comment))
     }
 
+    /** Gives a task the comment of its thread, which it follows from now on. */
+    fun followComment(id: Long) = transaction {
+        execSQL(
+            "UPDATE task SET comment = (SELECT comment FROM thread WHERE id = thread_id), comment_synced = 1 WHERE id = ? AND thread_id IS NOT NULL",
+            arrayOf<Any>(id),
+        )
+    }
+
     /** Threads that are linked to the block follow its schedule. Call [generate] afterwards. */
     fun save(block: Block, now: LocalDateTime): Long = transaction {
         val old = blocks().find { it.id == block.id }?.schedule
@@ -406,6 +414,16 @@ class Db(context: Context, name: String?) : SQLiteOpenHelper(context, name, null
                 arrayOf<Any>("${task.time}", if (task.commentSynced) thread.comment else task.comment, if (task.commentSynced) 1 else 0, task.id),
             )
         }
+    }
+
+    /**
+     * Saves what a window made of [original]. A new thread without a name is discarded. One that [generate] has removed in the
+     * meantime, as its last task was finished, comes back as a new one if it got another schedule. Call [generate] afterwards.
+     */
+    fun saveEdited(original: TaskThread, edited: TaskThread, now: LocalDateTime) {
+        if (edited == original || edited.name.isEmpty()) return
+        if (original.id == 0L || exists("SELECT 1 FROM thread WHERE id = ?", original.id)) save(edited, now)
+        else if (edited.schedule != original.schedule) save(edited.copy(id = 0, schedule = edited.schedule.forThread(now.toLocalDate())), now)
     }
 
     /** Call [generate] afterwards. */

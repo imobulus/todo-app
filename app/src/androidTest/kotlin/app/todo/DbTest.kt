@@ -91,6 +91,25 @@ class DbTest {
         assertEquals(listOf(item.task.id), db.history().map { it.id })
     }
 
+    @Test fun editingAThreadThatIsGoneBringsItBack() {
+        val t = add(Repeat.ONCE)
+        val other = add(Repeat.DAYS, start = "2026-02-01") // or the database would use the id again
+        fun back() = db.threads().filter { it.id != other.id }
+        db.generate(at("2026-01-05T08:00"))
+        db.setState(db.tasksOf(t.id).map { it.id }, State.DONE, at("2026-01-05T10:00"))
+        val now = at("2026-01-06T10:00")
+        db.generate(now) // while its window is open
+        db.saveEdited(t, t.copy(name = "new"), now)
+        assertEquals(emptyList<TaskThread>(), back())
+        db.saveEdited(t, t.copy(schedule = t.schedule.copy(start = d("2026-01-08"))), now)
+        assertEquals(d("2026-01-08"), back().single().schedule.start)
+        db.saveEdited(t, t.copy(schedule = t.schedule.copy(times = listOf(LocalTime.NOON))), now) // a new time is meant for today
+        assertEquals(d("2026-01-06"), back().last().schedule.start)
+        assertEquals(1, db.history().size)
+        db.saveEdited(TaskThread(name = "", schedule = t.schedule), TaskThread(name = "", schedule = t.schedule, comment = "c"), now)
+        assertEquals(2, back().size)
+    }
+
     @Test fun movingSingleTaskWithdrawsItUntilTheNewDay() {
         val t = add(Repeat.ONCE)
         val now = at("2026-01-05T08:00")
@@ -515,6 +534,18 @@ class DbTest {
         db.generate(at("2026-01-06T04:00"))
         assertEquals(listOf("5 09:00 MISSED", "5 21:00 DONE", "6 09:00 ACTIVE", "6 21:00 ACTIVE"), slots(t.id))
         assertEquals(listOf(State.MISSED, State.DONE), db.history().map { it.state })
+    }
+
+    @Test fun taskCanFollowTheCommentAgain() {
+        val now = at("2026-01-05T08:00")
+        val t = add(Repeat.DAYS).copy(comment = "a")
+        db.save(t, now)
+        db.generate(now)
+        val id = db.tasksOf(t.id).single().id
+        db.setComment(listOf(id), "own")
+        db.followComment(id)
+        db.save(t.copy(comment = "b"), now)
+        assertEquals("b", db.tasksOf(t.id).single().comment)
     }
 
     @Test fun onlyLinkedThreadsFollowTheirBlock() {
