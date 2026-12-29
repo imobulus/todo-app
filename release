@@ -40,7 +40,9 @@ version=${version#v}
 echo "$version" | grep -Eq '^[0-9]+(\.[0-9]+)*(-[A-Za-z0-9.]+)?$' || fail "Not a version: $version"
 ! tagged "$version" || fail "v$version exists already"
 
-# Only on the emulator, also if a phone is connected
+# Only on the emulator, also if a phone is connected. One that was not running before is stopped in the end, whatever happens.
+adb="$(sed -n 's/^sdk.dir=//p' local.properties)/platform-tools/adb"
+"$adb" -e get-state >/dev/null 2>&1 || trap '"$adb" -e emu kill >/dev/null 2>&1 || true' EXIT
 ANDROID_SERIAL=$(./start-emulator)
 export ANDROID_SERIAL
 ./gradlew -q testDebugUnitTest connectedDebugAndroidTest assembleRelease -PreleaseName="$version"

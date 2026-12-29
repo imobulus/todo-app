@@ -31,7 +31,7 @@ The texts are in `res/values*/strings.xml`. A new language needs such a file, an
     ./gradlew testDebugUnitTest assembleRelease
     adb install -r app/build/outputs/apk/release/app-release.apk
 
-Publish `main` as a GitHub release (needs `brew install gh && gh auth login` once). It first runs all tests, with those of the database on the emulator `todo`. It asks for the version; one like `6.8-beta1` becomes a pre-release, and `-p` adds the `-beta1` by itself:
+Publish `main` as a GitHub release (needs `brew install gh && gh auth login` once). It first runs all tests, with those of the database on the emulator `todo`, which it starts and stops unless one is running. It asks for the version; one like `6.8-beta1` becomes a pre-release, and `-p` adds the `-beta1` by itself:
 
     ./release
 
