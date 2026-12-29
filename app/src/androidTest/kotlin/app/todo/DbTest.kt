@@ -300,8 +300,6 @@ class DbTest {
         }
     }
 
-    private fun exception(t: TaskThread, date: String, hour: Int, comment: String? = null) =
-        Task(0, t.name, d(date), LocalTime.of(hour, 0), State.ACTIVE, comment.orEmpty(), at("2026-01-05T08:00"), at("2026-01-05T08:00"), comment == null)
     private fun thread(id: Long) = db.threads().single { it.id == id }
 
     @Test fun exceptionsAreTasksInAdvance() {
@@ -309,7 +307,7 @@ class DbTest {
         val morning = at("2026-01-05T09:00")
         db.save(t, morning)
         db.generate(morning)
-        db.save(t.copy(exceptions = mapOf(d("2026-01-07") to listOf(exception(t, "2026-01-07", 12), exception(t, "2026-01-07", 18, "own")), d("2026-01-08") to emptyList())), morning)
+        db.save(t.copy(exceptions = mapOf(d("2026-01-07") to listOf(newTask(d("2026-01-07"), LocalTime.of(12, 0)), newTask(d("2026-01-07"), LocalTime.of(18, 0), comment = "own")), d("2026-01-08") to emptyList())), morning)
         val (noon, evening) = thread(t.id).exceptions.getValue(d("2026-01-07"))
         assertEquals(listOf("all", "own"), listOf(noon.comment, evening.comment))
         assertEquals(emptyList<Task>(), thread(t.id).exceptions[d("2026-01-08")])
@@ -341,7 +339,7 @@ class DbTest {
     @Test fun changingAndEndingExceptions() {
         val now = at("2026-01-05T08:00")
         val t = add(Repeat.DAYS)
-        db.save(t.copy(exceptions = mapOf(d("2026-01-06") to listOf(exception(t, "2026-01-06", 12), exception(t, "2026-01-06", 18, "own")))), now)
+        db.save(t.copy(exceptions = mapOf(d("2026-01-06") to listOf(newTask(d("2026-01-06"), LocalTime.of(12, 0)), newTask(d("2026-01-06"), LocalTime.of(18, 0), comment = "own")))), now)
         val (noon, evening) = thread(t.id).exceptions.getValue(d("2026-01-06"))
         val changed = noon.copy(time = LocalTime.of(13, 0), comment = "c", commentSynced = false)
         db.save(thread(t.id).copy(exceptions = mapOf(d("2026-01-06") to listOf(changed))), now)
@@ -363,18 +361,38 @@ class DbTest {
         assertEquals(today.id, db.tasksOf(t.id).single().id)
 
         // One-time tasks have none.
-        db.save(t.copy(exceptions = mapOf(d("2026-01-06") to listOf(exception(t, "2026-01-06", 12)))), now)
+        db.save(t.copy(exceptions = mapOf(d("2026-01-06") to listOf(newTask(d("2026-01-06"), LocalTime.of(12, 0))))), now)
         db.save(thread(t.id).copy(schedule = Schedule(nine, d("2026-01-05"))), now)
         assertEquals(listOf("5 09:00 ACTIVE"), slots(t.id))
         assertEquals(emptyMap<LocalDate, List<Task>>(), thread(t.id).exceptions)
     }
 
-    @Test fun exceptionsOfNewAndFinishedThreads() {
-        val new = TaskThread(name = "t", schedule = onDates(mapOf(d("2026-01-05") to nine)))
-        val id = db.save(new.copy(exceptions = mapOf(d("2026-01-08") to listOf(exception(new, "2026-01-08", 9)))), at("2026-01-05T08:00"))
+    @Test fun commentedDatesFollowTheSchedule() {
+        val now = at("2026-01-05T10:00")
+        val new = TaskThread(name = "t", schedule = onDates(mapOf(d("2026-01-05") to twice, d("2026-01-08") to twice)), comment = "all")
+        fun task(date: String) = newTask(d(date), LocalTime.of(9, 0), now, "own")
+        val id = db.save(new.copy(exceptions = listOf("2026-01-05", "2026-01-08", "2026-01-09").associate { d(it) to listOf(task(it)) }), now)
+        db.generate(now)
+        fun all() = db.tasksOf(id).reversed().map { "${it.date.dayOfMonth} ${it.time} ${it.comment}" }
+        assertEquals(listOf("5 09:00 own", "5 21:00 all", "8 09:00 own", "8 21:00 all"), all()) // the 9th is not in the schedule
+        db.save(thread(id), now) // today's stay when the day is no longer an exception
+        assertEquals(setOf(d("2026-01-08")), thread(id).exceptions.keys)
+        assertEquals(4, all().size)
+
+        val times = nine + LocalTime.of(15, 0)
+        db.save(thread(id).copy(schedule = onDates(mapOf(d("2026-01-05") to times, d("2026-01-08") to times))), now)
+        db.generate(now)
+        assertEquals(listOf("5 09:00 own", "5 15:00 all", "8 09:00 own", "8 15:00 all"), all())
+        db.save(thread(id).copy(schedule = onDates(mapOf(d("2026-01-05") to times))), now)
+        assertEquals(listOf("5 09:00 own", "5 15:00 all"), all())
+    }
+
+    @Test fun threadWithCommentedDatesGoesAfterTheLastOne() {
+        val new = TaskThread(name = "t", schedule = onDates(mapOf(d("2026-01-05") to nine, d("2026-01-08") to nine)))
+        val id = db.save(new.copy(exceptions = mapOf(d("2026-01-08") to listOf(newTask(d("2026-01-08"), nine.single(), comment = "own")))), at("2026-01-05T08:00"))
         db.generate(at("2026-01-05T08:00"))
         db.setState(listOf(db.tasksOf(id).last().id), State.DONE, at("2026-01-05T10:00"))
-        db.generate(at("2026-01-07T08:00")) // the exception is still to come
+        db.generate(at("2026-01-07T08:00")) // one is still to come
         assertEquals(1, db.threads().size)
         db.setState(listOf(db.tasksOf(id).first().id), State.DONE, at("2026-01-08T10:00"))
         db.generate(at("2026-01-09T08:00"))

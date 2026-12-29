@@ -108,10 +108,8 @@ private fun fill(db: Db, now: LocalDateTime) {
     val skipped = today("Once, skipped today", open)
     today("Once, due in 2 minutes", now.plusMinutes(2), "To see the notification")
     val stretch = db.threads().single { it.name == "Stretch" }
-    fun exception(date: LocalDate, hour: Int, comment: String? = null) =
-        Task(0, "", date, LocalTime.of(hour, 0), State.ACTIVE, comment.orEmpty(), now, now, commentSynced = comment == null)
     val other = today.plusDays(2)
-    db.save(stretch.copy(exceptions = mapOf(other to listOf(exception(other, 7), exception(other, 18, "With the new mat")), today.plusDays(4) to emptyList())), now)
+    db.save(stretch.copy(exceptions = mapOf(other to listOf(newTask(other, LocalTime.of(7, 0), now), newTask(other, LocalTime.of(18, 0), now, "With the new mat")), today.plusDays(4) to emptyList())), now)
     db.generate(now)
     db.setState(db.tasksOf(done).map { it.id }, State.DONE, now)
     db.setState(db.tasksOf(skipped).map { it.id }, State.SKIPPED, now)

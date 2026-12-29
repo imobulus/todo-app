@@ -9,7 +9,7 @@ Android to-do list with blocks, repeating tasks and one sticky notification. Eve
 - A day's tasks are generated at 04:00, or at the first time if that is earlier. An active task becomes missed when the next one of its thread becomes due.
 - A task belongs to its thread while it is active and on the day it is finished, but no longer than until the next one is due. After that it cannot become active again.
 - A thread can have a comment. Its new tasks start with it, and active and today's tasks follow when it changes, except those that were given their own.
-- A thread can have exceptions: days with their own tasks, or none, in place of those of the schedule. These tasks exist in advance, so they can have a comment before their day, and are listed from when it begins.
+- A thread can have exceptions: days with their own tasks, or none, in place of those of the schedule. These tasks exist in advance, so they can have a comment before their day, and are listed from when it begins. "Several dates" has no exceptions, but with flexible timing each time can have a comment, which makes its tasks exist in advance too.
 - Deleting a thread or block only marks it as deleted. The history shows what has the mark; restoring clears it.
 - One-time tasks have a thread too. It is removed the day after the task is finished.
 

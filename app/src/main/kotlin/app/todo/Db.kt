@@ -378,7 +378,16 @@ class Db(context: Context, name: String?) : SQLiteOpenHelper(context, name, null
             if (edited.id == 0L) put("block_id", edited.blockId) // later only setBlock changes it
             put(schedule)
         })
-        val thread = edited.copy(id = id, schedule = schedule, exceptions = if (schedule.repeat == Repeat.ONCE) emptyMap() else edited.exceptions)
+        val thread = edited.copy(id = id, schedule = schedule, exceptions = when (schedule.repeat) {
+            Repeat.ONCE -> emptyMap()
+            // They follow the dates and times. Tasks of today that are there already do so below.
+            Repeat.DATES -> edited.exceptions.filterKeys {
+                it in schedule.dates && (it > today || it == today && !exists("SELECT 1 FROM task WHERE thread_id = ? AND date = ?", id, it))
+            }.mapValues { (date, tasks) ->
+                schedule.timesOn(date).notReplaced(date, now).map { time -> tasks.find { it.time == time } ?: newTask(date, time, now) }
+            }
+            else -> edited.exceptions
+        })
         // Active and today's tasks follow a rename or a changed comment or time, older ones stay as they were.
         execSQL(
             "UPDATE task SET name = ?, comment = CASE comment_synced WHEN 1 THEN ? ELSE comment END " +

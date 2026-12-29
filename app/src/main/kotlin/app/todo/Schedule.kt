@@ -52,7 +52,10 @@ data class Block(val id: Long = 0, val name: String, val schedule: Schedule)
 /** Generates [Task]s on its schedule, which start with its [comment]. A one-time task has a thread too, with [Repeat.ONCE]. */
 data class TaskThread(
     val id: Long = 0, val name: String, val blockId: Long? = null, val schedule: Schedule, val comment: String = "",
-    /** Days with their own tasks in place of those of the schedule, maybe none. These exist in advance; new ones have the id 0. Not for ONCE. */
+    /**
+     * Days with their own tasks in place of those of the schedule, maybe none. These exist in advance; new ones have the id 0.
+     * ONCE has none. For DATES they have the times of the schedule, and are there because of a comment.
+     */
     val exceptions: Map<LocalDate, List<Task>> = emptyMap(),
 ) {
     /** For a day that it has, see [lastOn]. */
@@ -76,6 +79,10 @@ data class TaskThread(
         return if (appearsAt(today, timesOn(today).first()) <= now) today else lastOn(today.minusDays(1))
     }
 }
+
+/** One to be saved with a thread, whose name and comment it gets. */
+fun newTask(date: LocalDate, time: LocalTime, now: LocalDateTime = LocalDateTime.now(), comment: String? = null) =
+    Task(0, "", date, time, State.ACTIVE, comment.orEmpty(), now, now, commentSynced = comment == null)
 
 /** Without those that a later one has already replaced. */
 fun List<LocalTime>.notReplaced(date: LocalDate, now: LocalDateTime) = filterNot { time -> any { it > time && date.atTime(it) <= now } }

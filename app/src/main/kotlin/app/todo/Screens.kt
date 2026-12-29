@@ -1039,28 +1039,45 @@ private fun BoxedText(text: String, action: String, onClick: () -> Unit) {
 private fun ValueText(text: String, onClick: () -> Unit) =
     Text(text, Modifier.clip(MaterialTheme.shapes.small).clickable(onClick = onClick).padding(horizontal = 8.dp, vertical = 12.dp))
 
+/** With [comments], those of single tasks, a time is changed together with its comment. The others have the [sharedComment]. */
 @Composable
-private fun Times(times: List<LocalTime>, onChange: (List<LocalTime>) -> Unit) {
+private fun Times(
+    times: List<LocalTime>, comments: Map<LocalTime, String>? = null, sharedComment: String = "",
+    onComments: (Map<LocalTime, String>) -> Unit = {}, onChange: (List<LocalTime>) -> Unit,
+) {
     var editing by remember { mutableStateOf<LocalTime?>(null) }
     var adding by remember { mutableStateOf(false) }
     FlowRow(itemVerticalAlignment = Alignment.CenterVertically) {
-        times.forEach { ValueText("$it") { editing = it } }
+        times.forEach {
+            ValueText("$it") { editing = it }
+            comments?.get(it)?.let { comment -> SmallGreyText(comment) }
+        }
         GreyButton(R.drawable.ic_add, stringResource(R.string.add_time)) { adding = true }
     }
+
+    @Composable
+    fun Dialog(old: LocalTime?, initial: LocalTime, onClose: () -> Unit, onDelete: (() -> Unit)? = null) {
+        fun save(time: LocalTime) = onChange((times - listOfNotNull(old).toSet() + time).distinct().sorted())
+        if (comments == null) TimeDialog(initial, onClose, onDelete) {
+            save(it)
+            onClose()
+        } else TimeAndCommentDialog(initial, comments[old] ?: sharedComment, old !in comments, onClose, onDelete) { time, comment ->
+            save(time)
+            val others = comments - listOfNotNull(old).toSet()
+            onComments(if (comment == sharedComment) others else others + (time to comment))
+            onClose()
+        }
+    }
+
     editing?.let { old ->
         val delete = {
             onChange(times - old)
+            onComments(comments.orEmpty() - old)
             editing = null
         }
-        TimeDialog(old, { editing = null }, delete.takeIf { times.size > 1 }) {
-            onChange((times - old + it).distinct().sorted())
-            editing = null
-        }
+        Dialog(old, old, { editing = null }, delete.takeIf { times.size > 1 })
     }
-    if (adding) TimeDialog(times.last(), { adding = false }) {
-        onChange((times + it).distinct().sorted())
-        adding = false
-    }
+    if (adding) Dialog(null, times.last(), { adding = false })
 }
 
 @Composable
@@ -1242,11 +1259,8 @@ private fun scheduledTasks(thread: TaskThread, original: TaskThread, existing: L
     val there = existing.filter { it.date == date && (it.state != State.ACTIVE || date !in original.exceptions) }.sortedBy { it.time }
     if (there.isNotEmpty() && date !in original.exceptions) return there
     val times = if (thread.schedule.lastOn(date) == date) thread.schedule.timesOn(date).notReplaced(date, now) else emptyList()
-    return (there + (times - there.map { it.time }.toSet()).map { newTask(thread, date, it, now) }).sortedBy { it.time }
+    return (there + (times - there.map { it.time }.toSet()).map { newTask(date, it, now) }).sortedBy { it.time }
 }
-
-private fun newTask(thread: TaskThread, date: LocalDate, time: LocalTime, now: LocalDateTime = LocalDateTime.now()) =
-    Task(0, thread.name, date, time, State.ACTIVE, "", now, now, commentSynced = true)
 
 /** The line that lists the exceptions of [thread] and opens their calendar. A day changed to null is back to the schedule. */
 @Composable
@@ -1321,13 +1335,16 @@ private fun DayDialog(thread: TaskThread, date: LocalDate, initial: List<Task>, 
                         GreyButton(R.drawable.ic_remove, "${stringResource(R.string.delete)} ${task.time}") { tasks = tasks.filter { it !== task } }
                     } else StateText(task.state, "", Modifier.padding(end = 12.dp))
                 }
-                AddLineButton(stringResource(R.string.add_time)) { editing = newTask(thread, date, tasks.lastOrNull()?.time ?: thread.schedule.times.first()) }
+                AddLineButton(stringResource(R.string.add_time)) { editing = newTask(date, tasks.lastOrNull()?.time ?: thread.schedule.times.first()) }
             }
         },
         confirmButton = { DialogButtons(onClose, { onSave(tasks) }) },
     )
     editing?.let { task ->
-        AdvanceTaskDialog(task, task.commentIn(thread), { editing = null }) { changed ->
+        val shown = task.commentIn(thread)
+        TimeAndCommentDialog(task.time, shown, task.commentSynced, { editing = null }) { time, comment ->
+            val synced = task.commentSynced && comment == shown
+            val changed = task.copy(time = time, comment = if (synced) task.comment else comment, commentSynced = synced)
             // Two at the same time become one, which keeps a comment.
             val others = tasks.filter { it !== task }
             val same = others.find { it.time == changed.time && it.state == State.ACTIVE }
@@ -1339,12 +1356,13 @@ private fun DayDialog(thread: TaskThread, date: LocalDate, initial: List<Task>, 
 
 private fun Task.commentIn(thread: TaskThread) = if (commentSynced && state == State.ACTIVE) thread.comment else comment
 
-/** Time and comment of a task that is still to come. */
+/** For a task that is still to come. [synced] tells whether [initialComment] is that of the thread. */
 @Composable
-private fun AdvanceTaskDialog(task: Task, shownComment: String, onClose: () -> Unit, onSave: (Task) -> Unit) {
-    val time = rememberTimePickerState(task.time.hour, task.time.minute, is24Hour = true)
-    var comment by remember { mutableStateOf(shownComment) }
-    val synced = task.commentSynced && comment.trim() == shownComment
+private fun TimeAndCommentDialog(
+    initial: LocalTime, initialComment: String, synced: Boolean, onClose: () -> Unit, onDelete: (() -> Unit)? = null, onSave: (LocalTime, String) -> Unit,
+) {
+    val time = rememberTimePickerState(initial.hour, initial.minute, is24Hour = true)
+    var comment by remember { mutableStateOf(initialComment) }
     AlertDialog(
         onDismissRequest = onClose,
         text = {
@@ -1352,15 +1370,11 @@ private fun AdvanceTaskDialog(task: Task, shownComment: String, onClose: () -> U
                 TimePicker(time)
                 HintField(
                     comment, { comment = it }, stringResource(R.string.comment),
-                    R.drawable.ic_link.takeIf { synced && comment.isNotEmpty() }, stringResource(R.string.comment_synced),
+                    R.drawable.ic_link.takeIf { synced && comment.isNotEmpty() && comment == initialComment }, stringResource(R.string.comment_synced),
                 )
             }
         },
-        confirmButton = {
-            DialogButtons(onClose, {
-                onSave(task.copy(time = LocalTime.of(time.hour, time.minute), comment = if (synced) task.comment else comment.trim(), commentSynced = synced))
-            })
-        },
+        confirmButton = { DialogButtons(onClose, { onSave(LocalTime.of(time.hour, time.minute), comment.trim()) }, onDelete) },
     )
 }
 
@@ -1379,14 +1393,19 @@ private fun WeekdaysField(days: Long, onChange: (Long) -> Unit) = FlowRow(horizo
 
 /** The dates to choose, or if [withTimes] a line for each with its times. */
 @Composable
-private fun DatesField(dates: Map<LocalDate, List<LocalTime>>, withTimes: Boolean, onChange: (Map<LocalDate, List<LocalTime>>) -> Unit) {
+private fun DatesField(draft: ScheduleDraft, withTimes: Boolean, sharedComment: String?) {
+    val dates = draft.dates
+    val onChange = { new: Map<LocalDate, List<LocalTime>> -> draft.dates = new }
     var editing by remember { mutableStateOf<LocalDate?>(null) }
     var adding by remember { mutableStateOf(false) }
     if (withTimes) {
         for ((date, times) in dates) key(date) {
             IconRow(R.drawable.ic_calendar, stringResource(R.string.on_date)) {
                 ValueText(date.format(dateFormat)) { editing = date }
-                Times(times) { onChange(dates + (date to it)) }
+                Times(
+                    times, draft.comments[date].orEmpty().takeIf { sharedComment != null && date >= LocalDate.now() }, sharedComment.orEmpty(),
+                    { draft.comments += date to it },
+                ) { onChange(dates + (date to it)) }
             }
         }
         AddLineButton(stringResource(R.string.add_date)) { adding = true }
@@ -1404,10 +1423,12 @@ private fun DatesField(dates: Map<LocalDate, List<LocalTime>>, withTimes: Boolea
     editing?.let { old ->
         val delete = {
             onChange(dates - old)
+            draft.comments -= old
             editing = null
         }
         DateDialog(old, { editing = null }, delete.takeIf { dates.size > 1 }) {
             onChange((dates - old).with(it, dates.getValue(old)))
+            draft.comments = draft.comments - old + (it to draft.comments[it].orEmpty() + draft.comments[old].orEmpty())
             editing = null
         }
     }
@@ -1479,7 +1500,7 @@ private fun EditWindow(
 }
 
 /** A schedule while it is being edited. Always complete, as leaving the window saves it. */
-private class ScheduleDraft(initial: Schedule) {
+private class ScheduleDraft(initial: Schedule, comments: Map<LocalDate, Map<LocalTime, String>> = emptyMap()) {
     /** The simple settings. With flexible timing they are the first part. */
     var schedule by mutableStateOf(initial.parts.firstOrNull() ?: initial)
     var number by mutableStateOf(if (schedule.picksDays) "1" else "${schedule.every}")
@@ -1490,7 +1511,12 @@ private class ScheduleDraft(initial: Schedule) {
     /** For DATES. Begins with one line for the other settings. */
     var dates by mutableStateOf(initial.dates.ifEmpty { mapOf(maxOf(initial.start, LocalDate.now()) to initial.times) })
 
-    var flexible by mutableStateOf(initial.parts.isNotEmpty() || initial.dates.values.distinct().size > 1)
+    /** For DATES: those of single tasks, which show only with flexible timing. */
+    var comments by mutableStateOf(comments)
+
+    var flexible by mutableStateOf(
+        initial.parts.isNotEmpty() || initial.dates.values.distinct().size > 1 || initial.dates.keys.any { it >= LocalDate.now() && !comments[it].isNullOrEmpty() },
+    )
         private set
 
     /** The parts after the first, which stay for when flexible timing is turned off and on again. */
@@ -1541,6 +1567,18 @@ private class ScheduleDraft(initial: Schedule) {
         schedule = schedule.copy(start = date)
     }
 
+    /** Days with comments of single tasks, which need these tasks in advance. Takes over those that are in [existing]. */
+    fun commentedDates(existing: Map<LocalDate, List<Task>>): Map<LocalDate, List<Task>> {
+        if (!flexible) return emptyMap()
+        return dates.filter { (date, times) -> date >= LocalDate.now() && times.any { it in comments[date].orEmpty() } }.mapValues { (date, times) ->
+            times.map { time ->
+                val comment = comments.getValue(date)[time]
+                val task = existing[date]?.find { it.time == time } ?: newTask(date, time)
+                task.copy(comment = comment ?: task.comment, commentSynced = comment == null)
+            }
+        }
+    }
+
     val result: Schedule
         get() = when {
             schedule.repeat == Repeat.DATES -> onDates(if (flexible) dates else dates.mapValues { schedule.times })
@@ -1587,8 +1625,9 @@ fun <T> Dropdown(names: Map<T, String>, selected: T, onSelect: (T) -> Unit) = Bo
     }
 }
 
+/** With a [sharedComment], that of a thread, single tasks can have their own. */
 @Composable
-private fun ScheduleFields(draft: ScheduleDraft) {
+private fun ScheduleFields(draft: ScheduleDraft, sharedComment: String? = null) {
     val schedule = draft.schedule
     val names = mapOf(
         Repeat.ONCE to stringResource(R.string.once), Repeat.DATES to stringResource(R.string.several_times), Repeat.DAYS to stringResource(R.string.every_n_days), Repeat.WEEKDAYS to stringResource(R.string.days_of_week),
@@ -1618,7 +1657,7 @@ private fun ScheduleFields(draft: ScheduleDraft) {
         Times(schedule.times) { draft.schedule = schedule.copy(times = it) }
     }
     when {
-        schedule.repeat == Repeat.DATES -> DatesField(draft.dates, withTimes = flexible) { draft.dates = it }
+        schedule.repeat == Repeat.DATES -> DatesField(draft, withTimes = flexible, sharedComment)
         flexible -> PartsField(draft.parts) { draft.parts = it }
         schedule.repeat == Repeat.WEEKDAYS -> WeekdaysField(draft.weekdays) { draft.weekdays = it }
         schedule.repeat == Repeat.MONTHDAYS || schedule.repeat == Repeat.MONTHS -> MonthDaysField(draft.monthDays) { draft.monthDays = it }
@@ -1674,7 +1713,10 @@ fun EditThreadScreen(original: TaskThread, task: Task?, close: () -> Unit) {
     val tasks = remember(version) { db.tasksOf(original.id) }
     val history = tasks.filter { it.id != task?.id && (it.state != State.ACTIVE || it.date <= LocalDate.now()) }
     var name by remember { mutableStateOf(original.name) }
-    val draft = remember { ScheduleDraft(original.schedule) }
+    val ownComments = remember {
+        tasks.filter { it.date >= LocalDate.now() && !it.commentSynced }.groupBy { it.date }.mapValues { (_, day) -> day.associate { it.time to it.comment } }
+    }
+    val draft = remember { ScheduleDraft(original.schedule, ownComments) }
     var state by remember { mutableStateOf(task?.state ?: State.ACTIVE) }
     var comment by remember { mutableStateOf(task?.comment.orEmpty()) }
     var synced by remember { mutableStateOf(task?.commentSynced == true) }
@@ -1682,8 +1724,8 @@ fun EditThreadScreen(original: TaskThread, task: Task?, close: () -> Unit) {
     var viewing by remember { mutableStateOf<Task?>(null) }
     /** Exceptions that were changed here, with null for a day that is back to the schedule. */
     var changedDays by remember { mutableStateOf(emptyMap<LocalDate, List<Task>?>()) }
-    fun Map<LocalDate, List<Task>>.changed() =
-        (this + changedDays).mapNotNull { (date, tasks) -> tasks?.let { date to it } }.toMap()
+    fun Map<LocalDate, List<Task>>.changed() = if (draft.schedule.repeat == Repeat.DATES) draft.commentedDates(this) else
+        (if (original.schedule.repeat == Repeat.DATES) changedDays else this + changedDays).mapNotNull { (date, tasks) -> tasks?.let { date to it } }.toMap()
 
     EditWindow(
         name, { name = it },
@@ -1698,6 +1740,16 @@ fun EditThreadScreen(original: TaskThread, task: Task?, close: () -> Unit) {
             // A new thread without a name is discarded.
             if (edited != original && edited.name.isNotEmpty()) db.save(edited, LocalDateTime.now())
             refresh(context)
+            // Today's tasks are not among the commented dates once they are there.
+            val today = LocalDate.now()
+            val comments = draft.comments[today].orEmpty()
+            if (draft.schedule.repeat == Repeat.DATES && draft.flexible && comments != ownComments[today].orEmpty()) {
+                for (it in db.tasksOf(original.id)) if (it.date == today) {
+                    val comment = comments[it.time] ?: if (it.commentSynced) continue else edited.comment
+                    db.setComment(listOf(it.id), comment)
+                }
+                refresh(context)
+            }
         },
         onDelete = {
             if (original.id != 0L) {
@@ -1726,8 +1778,8 @@ fun EditThreadScreen(original: TaskThread, task: Task?, close: () -> Unit) {
             },
             stringResource(if (once) R.string.comment else R.string.thread_comment), R.drawable.ic_repeat.takeIf { !once },
         )
-        ScheduleFields(draft)
-        if (!once) ExceptionsField(
+        ScheduleFields(draft, threadComment.trim())
+        if (!once && draft.schedule.repeat != Repeat.DATES) ExceptionsField(
             original.copy(schedule = draft.result, comment = threadComment.trim(), exceptions = original.exceptions.changed()), original, tasks,
         ) { date, changed -> changedDays = changedDays + (date to changed) }
         if (history.isNotEmpty()) {
