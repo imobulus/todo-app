@@ -50,7 +50,35 @@ fun onDates(dates: Map<LocalDate, List<LocalTime>>): Schedule {
 data class Block(val id: Long = 0, val name: String, val schedule: Schedule)
 
 /** Generates [Task]s on its schedule, which start with its [comment]. A one-time task has a thread too, with [Repeat.ONCE]. */
-data class TaskThread(val id: Long = 0, val name: String, val blockId: Long? = null, val schedule: Schedule, val comment: String = "")
+data class TaskThread(
+    val id: Long = 0, val name: String, val blockId: Long? = null, val schedule: Schedule, val comment: String = "",
+    /** Days with their own tasks in place of those of the schedule, maybe none. These exist in advance; new ones have the id 0. Not for ONCE. */
+    val exceptions: Map<LocalDate, List<Task>> = emptyMap(),
+) {
+    /** For a day that it has, see [lastOn]. */
+    fun timesOn(date: LocalDate) = exceptions[date]?.run { map { it.time }.distinct().sorted() } ?: schedule.timesOn(date)
+
+    /** The latest date with tasks on or before [day], or null if there is none. */
+    fun lastOn(day: LocalDate): LocalDate? {
+        val regular = generateSequence(schedule.lastOn(day)) { schedule.lastOn(it.minusDays(1)) }.firstOrNull { it !in exceptions }
+        return (exceptions.filterValues { it.isNotEmpty() }.keys.filter { it <= day } + listOfNotNull(regular)).maxOrNull()
+    }
+
+    /** The first date with tasks after [day], or null if there is none. */
+    fun nextAfter(day: LocalDate): LocalDate? {
+        val regular = generateSequence(schedule.nextAfter(day), schedule::nextAfter).firstOrNull { it !in exceptions }
+        return (exceptions.filterValues { it.isNotEmpty() }.keys.filter { it > day } + listOfNotNull(regular)).minOrNull()
+    }
+
+    /** The occurrence that is current at [now]: the newest one that has appeared. It expires when the next one appears. */
+    fun current(now: LocalDateTime): LocalDate? {
+        val today = lastOn(now.toLocalDate()) ?: return null
+        return if (appearsAt(today, timesOn(today).first()) <= now) today else lastOn(today.minusDays(1))
+    }
+}
+
+/** Without those that a later one has already replaced. */
+fun List<LocalTime>.notReplaced(date: LocalDate, now: LocalDateTime) = filterNot { time -> any { it > time && date.atTime(it) <= now } }
 
 /** Once, right away. */
 fun onceAt(now: LocalDateTime) = Schedule(listOf(now.toLocalTime().withSecond(0).withNano(0)), now.toLocalDate())
@@ -152,9 +180,3 @@ private fun Schedule.isPicked(date: LocalDate): Boolean {
 }
 
 fun Long.hasBit(bit: Int) = this shr bit and 1L == 1L
-
-/** The occurrence that is current at [now]: the newest one that has appeared. It expires when the next one appears. */
-fun Schedule.current(now: LocalDateTime): LocalDate? {
-    val today = lastOn(now.toLocalDate()) ?: return null
-    return if (appearsAt(today, timesOn(today).first()) <= now) today else lastOn(today.minusDays(1))
-}

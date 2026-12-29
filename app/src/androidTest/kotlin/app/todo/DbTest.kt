@@ -300,6 +300,88 @@ class DbTest {
         }
     }
 
+    private fun exception(t: TaskThread, date: String, hour: Int, comment: String? = null) =
+        Task(0, t.name, d(date), LocalTime.of(hour, 0), State.ACTIVE, comment.orEmpty(), at("2026-01-05T08:00"), at("2026-01-05T08:00"), comment == null)
+    private fun thread(id: Long) = db.threads().single { it.id == id }
+
+    @Test fun exceptionsAreTasksInAdvance() {
+        val t = add(Repeat.DAYS).copy(comment = "all")
+        val morning = at("2026-01-05T09:00")
+        db.save(t, morning)
+        db.generate(morning)
+        db.save(t.copy(exceptions = mapOf(d("2026-01-07") to listOf(exception(t, "2026-01-07", 12), exception(t, "2026-01-07", 18, "own")), d("2026-01-08") to emptyList())), morning)
+        val (noon, evening) = thread(t.id).exceptions.getValue(d("2026-01-07"))
+        assertEquals(listOf("all", "own"), listOf(noon.comment, evening.comment))
+        assertEquals(emptyList<Task>(), thread(t.id).exceptions[d("2026-01-08")])
+
+        // They are not listed before their day, and today goes on as if they were not there.
+        db.generate(morning)
+        assertEquals(listOf(d("2026-01-05")), db.items(morning).map { it.task.date })
+        db.setState(db.items(morning).map { it.task.id }, State.DONE, morning)
+        assertEquals(State.DONE, db.finishedByThread(d("2026-01-05"))[t.id]?.state)
+        db.save(thread(t.id).copy(name = "new", comment = "both"), morning) // reaches today's finished task and those to come
+        assertEquals(listOf("new", "new", "new"), db.tasksOf(t.id).map { it.name })
+        assertEquals(listOf("own", "both", "both"), db.tasksOf(t.id).map { it.comment })
+
+        // The same tasks appear, in place of the scheduled one.
+        db.generate(at("2026-01-06T09:00"))
+        assertEquals(listOf(d("2026-01-06")), db.items(at("2026-01-07T03:59")).map { it.task.date })
+        db.generate(at("2026-01-07T04:00"))
+        assertEquals(setOf(noon.id, evening.id), db.items(at("2026-01-07T04:00")).map { it.task }.filter { it.date == d("2026-01-07") }.map { it.id }.toSet())
+        db.generate(at("2026-01-07T18:00"))
+        assertEquals(listOf("5 09:00 DONE", "6 09:00 MISSED", "7 12:00 MISSED", "7 18:00 ACTIVE"), slots(t.id))
+        db.setState(listOf(evening.id), State.DONE, at("2026-01-07T19:00"))
+        assertEquals(evening.id, db.finishedByThread(d("2026-01-07"))[t.id]?.id)
+        db.generate(at("2026-01-08T12:00")) // no tasks on this day
+        assertEquals(4, slots(t.id).size)
+        db.generate(at("2026-01-09T04:00"))
+        assertEquals("9 09:00 ACTIVE", slots(t.id).last())
+    }
+
+    @Test fun changingAndEndingExceptions() {
+        val now = at("2026-01-05T08:00")
+        val t = add(Repeat.DAYS)
+        db.save(t.copy(exceptions = mapOf(d("2026-01-06") to listOf(exception(t, "2026-01-06", 12), exception(t, "2026-01-06", 18, "own")))), now)
+        val (noon, evening) = thread(t.id).exceptions.getValue(d("2026-01-06"))
+        val changed = noon.copy(time = LocalTime.of(13, 0), comment = "c", commentSynced = false)
+        db.save(thread(t.id).copy(exceptions = mapOf(d("2026-01-06") to listOf(changed))), now)
+        assertEquals(listOf(changed), db.tasksOf(t.id))
+        db.save(thread(t.id).copy(schedule = Schedule(twice, d("2026-01-05"), Repeat.WEEKDAYS, 0b1)), now) // a new schedule leaves them
+        assertEquals(listOf(changed), db.tasksOf(t.id))
+        db.save(t.copy(exceptions = emptyMap()), now)
+        assertEquals(emptyList<Task>(), db.tasksOf(t.id))
+
+        // Ended on its day, the task gets the regular time back.
+        db.generate(now)
+        val today = db.tasksOf(t.id).single()
+        db.save(t.copy(exceptions = mapOf(today.date to listOf(today.copy(time = LocalTime.of(20, 0))))), now)
+        db.generate(now)
+        assertEquals(listOf("5 20:00 ACTIVE"), slots(t.id))
+        db.save(t, now)
+        db.generate(now)
+        assertEquals(listOf("5 09:00 ACTIVE"), slots(t.id))
+        assertEquals(today.id, db.tasksOf(t.id).single().id)
+
+        // One-time tasks have none.
+        db.save(t.copy(exceptions = mapOf(d("2026-01-06") to listOf(exception(t, "2026-01-06", 12)))), now)
+        db.save(thread(t.id).copy(schedule = Schedule(nine, d("2026-01-05"))), now)
+        assertEquals(listOf("5 09:00 ACTIVE"), slots(t.id))
+        assertEquals(emptyMap<LocalDate, List<Task>>(), thread(t.id).exceptions)
+    }
+
+    @Test fun exceptionsOfNewAndFinishedThreads() {
+        val new = TaskThread(name = "t", schedule = onDates(mapOf(d("2026-01-05") to nine)))
+        val id = db.save(new.copy(exceptions = mapOf(d("2026-01-08") to listOf(exception(new, "2026-01-08", 9)))), at("2026-01-05T08:00"))
+        db.generate(at("2026-01-05T08:00"))
+        db.setState(listOf(db.tasksOf(id).last().id), State.DONE, at("2026-01-05T10:00"))
+        db.generate(at("2026-01-07T08:00")) // the exception is still to come
+        assertEquals(1, db.threads().size)
+        db.setState(listOf(db.tasksOf(id).first().id), State.DONE, at("2026-01-08T10:00"))
+        db.generate(at("2026-01-09T08:00"))
+        assertEquals(emptyList<TaskThread>(), db.threads())
+        assertEquals(2, db.history().size)
+    }
+
     @Test fun flexibleTiming() {
         val old = add(Repeat.DAYS)
         dropParts()

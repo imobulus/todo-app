@@ -64,6 +64,10 @@
     <string name="date_month_day">d MMM</string>
     <string name="date_month">LLLL yyyy</string>
     <string name="overdue">Ще з минулих днів</string>
+    <string name="task_at">Завдання: %s</string>
+    <string name="schedule">Розклад</string>
+    <string name="exceptions">Винятки</string>
+    <string name="back_to_schedule">Повернути за розкладом</string>
     <string name="add_time">Додати час</string>
     <string name="add_date">Додати дату</string>
     <string name="change_date">Змінити дату</string>

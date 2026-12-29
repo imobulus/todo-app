@@ -69,8 +69,7 @@ fun refresh(context: Context) {
     }
 
     val nextAppearances = db.threads().mapNotNull { thread ->
-        val schedule = thread.schedule
-        schedule.nextAfter(schedule.current(now) ?: schedule.start.minusDays(1))?.let { appearsAt(it, schedule.timesOn(it).first()) }
+        thread.nextAfter(thread.current(now) ?: now.toLocalDate().minusDays(1))?.let { appearsAt(it, thread.timesOn(it).first()) }
     }
     val wakeAt = (items.map { it.due } + nextAppearances).map { it.millis() }.plus(snoozeUntil).plus(choiceUntil).filter { it > nowMs }.minOrNull()
     val alarms = context.getSystemService(AlarmManager::class.java)

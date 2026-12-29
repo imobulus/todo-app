@@ -64,6 +64,10 @@
     <string name="date_month_day">d MMM</string>
     <string name="date_month">LLLL yyyy</string>
     <string name="overdue">Zaległe</string>
+    <string name="task_at">Zadanie: %s</string>
+    <string name="schedule">Harmonogram</string>
+    <string name="exceptions">Wyjątki</string>
+    <string name="back_to_schedule">Wróć do harmonogramu</string>
     <string name="add_time">Dodaj godzinę</string>
     <string name="add_date">Dodaj datę</string>
     <string name="change_date">Zmień datę</string>

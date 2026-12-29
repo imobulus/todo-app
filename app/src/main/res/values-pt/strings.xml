@@ -64,6 +64,10 @@
     <string name="date_month_day">d MMM</string>
     <string name="date_month">LLLL yyyy</string>
     <string name="overdue">Atrasada</string>
+    <string name="task_at">Tarefa: %s</string>
+    <string name="schedule">Programação</string>
+    <string name="exceptions">Exceções</string>
+    <string name="back_to_schedule">Voltar à programação</string>
     <string name="add_time">Adicionar horário</string>
     <string name="add_date">Adicionar data</string>
     <string name="change_date">Alterar data</string>

@@ -159,4 +159,23 @@ class ScheduleTest {
             }
         }
     }
+
+    private fun Schedule.current(now: LocalDateTime) = TaskThread(name = "", schedule = this).current(now)
+
+    @Test fun exceptions() {
+        fun tasks(date: String, vararg hours: Int) = d(date) to
+            hours.map { Task(0, "", d(date), LocalTime.of(it, 0), State.ACTIVE, "", at("2026-01-01T00:00"), at("2026-01-01T00:00"), true) }
+        // Mondays; one is moved to the Sunday before, the next one is left out.
+        val weekly = Schedule(listOf(LocalTime.of(9, 0)), d("2026-01-05"), Repeat.DAYS, 7)
+        val t = TaskThread(name = "", schedule = weekly, exceptions = mapOf(tasks("2026-01-11", 20, 7), tasks("2026-01-12"), tasks("2026-01-19")))
+        assertEquals(d("2026-01-11"), t.nextAfter(d("2026-01-05")))
+        assertEquals(listOf(LocalTime.of(7, 0), LocalTime.of(20, 0)), t.timesOn(d("2026-01-11")))
+        assertEquals(d("2026-01-26"), t.nextAfter(d("2026-01-11")))
+        assertEquals(d("2026-01-11"), t.lastOn(d("2026-01-25")))
+        assertEquals(d("2026-01-05"), t.current(at("2026-01-11T03:59")))
+        assertEquals(d("2026-01-11"), t.current(at("2026-01-20T12:00")))
+        // Before the schedule starts, and nothing but exceptions
+        assertEquals(d("2026-01-02"), t.copy(exceptions = mapOf(tasks("2026-01-02", 9))).lastOn(d("2026-01-04")))
+        assertNull(TaskThread(name = "", schedule = onDates(mapOf(d("2026-01-05") to weekly.times)), exceptions = mapOf(tasks("2026-01-05"))).nextAfter(d("2026-01-01")))
+    }
 }

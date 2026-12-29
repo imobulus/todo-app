@@ -10,8 +10,8 @@ android {
         applicationId = "app.todo"
         minSdk = 26
         targetSdk = 36
-        versionCode = 50
-        versionName = providers.gradleProperty("releaseName").getOrElse("6.8") // ./release sets it
+        versionCode = 51
+        versionName = providers.gradleProperty("releaseName").getOrElse("6.9") // ./release sets it
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildFeatures { compose = true }
