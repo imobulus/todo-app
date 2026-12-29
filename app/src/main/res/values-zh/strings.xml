@@ -41,7 +41,7 @@
     <string name="nothing_left">没有待办事项了。</string>
     <string name="removals_hint">删除的内容可在历史记录中恢复</string>
     <string name="created">创建时间</string>
-    <string name="state_changed">状态更改时间</string>
+    <string name="ended">结束时间</string>
     <string name="notify_at">提醒时间</string>
     <string name="once_on">一次，日期</string>
     <string name="on_date">日期</string>

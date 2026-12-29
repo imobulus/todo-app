@@ -135,6 +135,30 @@ class DbTest {
         db.generate(at("2030-01-01T08:00"))
         db.generate(at("2026-01-05T08:00"))
         assertEquals(listOf("2026-01-05 ACTIVE"), states(t.id))
+
+        // What was missed only by the wrong clock is active again, and a tick on a day to come does not stop the days until then.
+        db.generate(at("2026-01-08T10:00"))
+        db.setState(listOf(db.tasksOf(t.id).first().id), State.DONE, at("2026-01-08T10:00"))
+        assertEquals(listOf("2026-01-08 DONE", "2026-01-05 MISSED"), states(t.id))
+        db.generate(at("2026-01-05T10:00"))
+        assertEquals(listOf("2026-01-08 DONE", "2026-01-05 ACTIVE"), states(t.id))
+        assertNull(db.tasksOf(t.id).last().finalAt)
+        db.generate(at("2026-01-06T10:00"))
+        assertEquals(listOf("2026-01-08 DONE", "2026-01-06 ACTIVE", "2026-01-05 MISSED"), states(t.id))
+    }
+
+    @Test fun correctingAFinishedTaskKeepsItsTime() {
+        val t = add(Repeat.DAYS)
+        db.generate(at("2026-01-05T08:00"))
+        fun task() = db.tasksOf(t.id).last()
+        assertNull(task().finalAt)
+        db.setState(listOf(task().id), State.DONE, at("2026-01-05T10:00"))
+        db.setState(listOf(task().id), State.SKIPPED, at("2026-01-09T10:00"))
+        assertEquals("SKIPPED 2026-01-05T10:00", "${task().state} ${task().finalAt}")
+        db.setState(listOf(task().id), State.ACTIVE, at("2026-01-09T10:00"))
+        assertNull(task().finalAt)
+        db.setState(listOf(task().id), State.DONE, at("2026-01-09T11:00"))
+        assertEquals(at("2026-01-09T11:00"), task().finalAt)
     }
 
     private val twice = listOf(LocalTime.of(9, 0), LocalTime.of(21, 0))
@@ -248,11 +272,17 @@ class DbTest {
         db.setState(listOf(db.tasksOf(ticked.id).first().id), State.DONE, at("2026-01-05T08:30"))
         for (table in listOf("block", "thread")) db.writableDatabase.execSQL("ALTER TABLE $table DROP COLUMN deleted_at")
         dropThreadComment()
-        db.onUpgrade(db.writableDatabase, 6, 11)
+        toVersion12()
+        db.onUpgrade(db.writableDatabase, 6, 13)
         assertEquals(listOf("21:00", "09:00", "09:00 21:00"), db.threads().map { it.schedule.times.joinToString(" ") })
         assertEquals(listOf("5 09:00 MISSED", "5 21:00 ACTIVE"), slots(open.id))
         assertEquals(listOf("5 09:00 ACTIVE", "5 21:00 DONE"), slots(ticked.id))
         assertEquals(listOf("5 09:00 ACTIVE", "5 21:00 ACTIVE"), slots(daily.id))
+    }
+
+    private fun toVersion12() {
+        db.writableDatabase.execSQL("ALTER TABLE task RENAME COLUMN final_at TO changed_at")
+        db.writableDatabase.execSQL("UPDATE task SET changed_at = created_at WHERE changed_at IS NULL")
     }
 
     private fun dropColumn(column: String) {
@@ -276,7 +306,8 @@ class DbTest {
         db.setComment(listOf(db.tasksOf(t.id).first().id), "own")
         db.deleteThread(add(Repeat.DAYS).id, at("2026-01-05T08:00"))
         dropThreadComment()
-        db.onUpgrade(db.writableDatabase, 8, 11)
+        toVersion12()
+        db.onUpgrade(db.writableDatabase, 8, 13)
         assertEquals(1, db.deletions().size)
         db.save(db.threads().single().copy(comment = "new"), at("2026-01-05T08:00"))
         assertEquals(listOf("own", "new"), db.tasksOf(t.id).map { it.comment })
@@ -288,7 +319,8 @@ class DbTest {
         db.save(both, at("2026-01-05T08:00"))
         db.writableDatabase.execSQL("UPDATE thread SET parts = replace(parts, ' ;', ';')") // as version 10 wrote them
         dropColumn("days")
-        db.onUpgrade(db.writableDatabase, 10, 11)
+        toVersion12()
+        db.onUpgrade(db.writableDatabase, 10, 13)
         assertEquals(listOf(monthly, both), db.threads())
         assertEquals(d("2026-03-31"), db.threads().first().schedule.nextAfter(d("2026-01-31")))
 
@@ -403,7 +435,8 @@ class DbTest {
     @Test fun flexibleTiming() {
         val old = add(Repeat.DAYS)
         dropParts()
-        db.onUpgrade(db.writableDatabase, 9, 11)
+        toVersion12()
+        db.onUpgrade(db.writableDatabase, 9, 13)
         assertEquals(old, db.threads().single())
 
         // Monday at 9 and 21, Tuesday at 21
@@ -563,7 +596,7 @@ class DbTest {
                 assertEquals(1L to LocalTime.of(21, 0), upgraded.threads().single().let { it.blockId to it.schedule.times.single() })
                 val (new, past) = upgraded.tasksOf(7)
                 assertEquals("Floss 2026-01-06 ACTIVE", "${new.name} ${new.date} ${new.state}")
-                assertEquals("Floss 2026-01-05 SKIPPED ill 2026-01-05T12:00", "${past.name} ${past.date} ${past.state} ${past.comment} ${past.changedAt}")
+                assertEquals("Floss 2026-01-05 SKIPPED ill 2026-01-05T12:00", "${past.name} ${past.date} ${past.state} ${past.comment} ${past.finalAt}")
                 upgraded.deleteThread(7, at("2026-01-07T12:00")) // the foreign keys must have survived the rename
                 assertEquals(1, upgraded.history().size)
             }

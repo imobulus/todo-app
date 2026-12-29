@@ -41,7 +41,7 @@
     <string name="nothing_left">No queda nada por hacer.</string>
     <string name="removals_hint">Lo eliminado se puede recuperar en el historial</string>
     <string name="created">Creada</string>
-    <string name="state_changed">Estado cambiado</string>
+    <string name="ended">Finalizada</string>
     <string name="notify_at">Avisar a las</string>
     <string name="once_on">Una vez el</string>
     <string name="on_date">El</string>

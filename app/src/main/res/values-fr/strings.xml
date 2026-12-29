@@ -41,7 +41,7 @@
     <string name="nothing_left">Plus rien à faire.</string>
     <string name="removals_hint">Les suppressions peuvent être annulées dans l\'historique</string>
     <string name="created">Créée</string>
-    <string name="state_changed">État modifié</string>
+    <string name="ended">Terminée</string>
     <string name="notify_at">Notifier à</string>
     <string name="once_on">Une fois le</string>
     <string name="on_date">Le</string>

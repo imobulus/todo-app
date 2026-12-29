@@ -41,7 +41,7 @@
     <string name="nothing_left">Non resta nulla da fare.</string>
     <string name="removals_hint">Le eliminazioni si possono annullare nella cronologia</string>
     <string name="created">Creata</string>
-    <string name="state_changed">Stato modificato</string>
+    <string name="ended">Terminata</string>
     <string name="notify_at">Avvisa alle</string>
     <string name="once_on">Una volta il</string>
     <string name="on_date">Il</string>

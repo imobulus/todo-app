@@ -41,7 +41,7 @@
     <string name="nothing_left">Nic więcej do zrobienia.</string>
     <string name="removals_hint">Usunięte można przywrócić w historii</string>
     <string name="created">Utworzono</string>
-    <string name="state_changed">Zmieniono stan</string>
+    <string name="ended">Zakończono</string>
     <string name="notify_at">Powiadom o</string>
     <string name="once_on">Raz, dnia</string>
     <string name="on_date">Dnia</string>

@@ -41,7 +41,7 @@
     <string name="nothing_left">Все дела сделаны.</string>
     <string name="removals_hint">Удалённое можно восстановить в истории</string>
     <string name="created">Создана</string>
-    <string name="state_changed">Состояние изменено</string>
+    <string name="ended">Завершена</string>
     <string name="notify_at">Напомнить в</string>
     <string name="once_on">Один раз</string>
     <string name="on_date">Дата</string>

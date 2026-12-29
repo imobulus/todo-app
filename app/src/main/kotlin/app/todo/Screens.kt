@@ -155,13 +155,13 @@ fun CurrentScreen(cross: () -> Float, openedAt: LocalDateTime, notificationsOn: 
 
     // Ticked tasks keep their place until the app is opened again, so nothing moves under a finger.
     val inPlace = items.filter {
-        !it.done || it.thread != null && it.task.state != State.MISSED && it.task.changedAt >= openedAt
+        !it.done || it.thread != null && it.task.state != State.MISSED && it.task.finalAt!! >= openedAt
     }
     // A task ticked before its time was upcoming then, and stays there.
-    val (upcoming, current) = inPlace.partition { it.due > if (it.done) it.task.changedAt else now }
+    val (upcoming, current) = inPlace.partition { it.due > (it.task.finalAt ?: now) }
     // Also those that are still in their place above.
     val finished = items.filter { it.task.state in setOf(State.DONE, State.SKIPPED) }
-        .sortedByDescending { it.task.changedAt }
+        .sortedByDescending { it.task.finalAt }
     var viewing by remember { mutableStateOf<Task?>(null) }
 
     fun open(item: Item) {
@@ -612,7 +612,7 @@ private fun TaskFields(
         R.drawable.ic_link.takeIf { synced && comment.isNotEmpty() }, stringResource(R.string.comment_synced),
     )
     IconText(R.drawable.ic_add, stringResource(R.string.created), task.createdAt.format(momentFormat))
-    IconText(R.drawable.ic_history, stringResource(R.string.state_changed), task.changedAt.format(momentFormat))
+    task.finalAt?.let { IconText(R.drawable.ic_history, stringResource(R.string.ended), it.format(momentFormat)) }
 }
 
 /** The task-only window. Leaving it saves. */
@@ -843,7 +843,7 @@ private fun Modifier.sectionLine(): Modifier {
 
 /** [Task]s and [Deletion]s by the day they were finished, latest first. Missed tasks are under the day they were for. */
 private fun loadHistory(db: Db, since: LocalDateTime): Map<LocalDate, List<Any>> {
-    val tasks = db.history(since).map { (if (it.state == State.MISSED) maxOf(it.date.atTime(it.time), it.date.atTime(DAY_START)) else it.changedAt) to it }
+    val tasks = db.history(since).map { (if (it.state == State.MISSED) maxOf(it.date.atTime(it.time), it.date.atTime(DAY_START)) else it.finalAt!!) to it }
     val deletions = db.deletions().filter { it.at >= since }.map { it.at to it }
     return (tasks + deletions).sortedByDescending { it.first }.groupBy({ dayStart(it.first).toLocalDate() }, { it.second })
 }

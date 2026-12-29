@@ -21,7 +21,8 @@ data class Task(
     val state: State,
     val comment: String,
     val createdAt: LocalDateTime,
-    val changedAt: LocalDateTime,
+    /** When it was finished or missed, null while it is active. Correcting how it ended keeps it. */
+    val finalAt: LocalDateTime?,
     /** Whether [comment] is that of the thread and follows it, which ends when the task gets its own. */
     val commentSynced: Boolean,
 )
@@ -48,13 +49,13 @@ private const val NEWEST_DATE = "(SELECT date FROM task n WHERE n.thread_id = ta
 /** Whether a task is on a day that is an exception. */
 private const val EXCEPTION = "EXISTS (SELECT 1 FROM exception_day e WHERE e.thread_id = task.thread_id AND e.date = task.date)"
 
-private const val TASK_COLUMNS = "id, name, date, time, state, comment, created_at, changed_at, comment_synced"
+private const val TASK_COLUMNS = "id, name, date, time, state, comment, created_at, final_at, comment_synced"
 
 /** A deleted block or thread, as the history shows it. */
 data class Deletion(val id: Long, val name: String, val isBlock: Boolean, val at: LocalDateTime)
 
 // shortcut: queries run on the main thread, move them off it if the list ever reaches many thousands of tasks
-class Db(context: Context, name: String?) : SQLiteOpenHelper(context, name, null, 12) {
+class Db(context: Context, name: String?) : SQLiteOpenHelper(context, name, null, 13) {
     companion object {
         private var instance: Db? = null
         fun get(context: Context) = instance ?: Db(context.applicationContext, "todo.db").also { instance = it }
@@ -79,6 +80,7 @@ class Db(context: Context, name: String?) : SQLiteOpenHelper(context, name, null
         addParts(db)
         addDays(db)
         addExceptions(db)
+        addFinalAt(db)
     }
 
     /** The days on which the tasks of a thread are not those of its schedule but the ones that the task table has. */
@@ -111,6 +113,24 @@ class Db(context: Context, name: String?) : SQLiteOpenHelper(context, name, null
     private fun addTaskTime(db: SQLiteDatabase) {
         db.execSQL("ALTER TABLE task ADD COLUMN time TEXT NOT NULL DEFAULT '04:00'")
         db.execSQL("UPDATE task SET time = (SELECT time FROM thread WHERE id = thread_id) WHERE thread_id IS NOT NULL")
+    }
+
+    /** In place of changed_at, which active tasks had as well. A new table, as old Android versions cannot rename or drop columns. */
+    private fun addFinalAt(db: SQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE new_task(id INTEGER PRIMARY KEY, thread_id INTEGER REFERENCES thread(id) ON DELETE SET NULL, name TEXT NOT NULL, " +
+                "date TEXT NOT NULL, time TEXT NOT NULL, state TEXT NOT NULL, comment TEXT NOT NULL, comment_synced INTEGER NOT NULL, " +
+                "created_at TEXT NOT NULL, final_at TEXT)"
+        )
+        db.execSQL(
+            "INSERT INTO new_task SELECT id, thread_id, name, date, time, state, comment, comment_synced, created_at, " +
+                "CASE state WHEN 'ACTIVE' THEN NULL ELSE changed_at END FROM task"
+        )
+        db.execSQL("DROP TABLE task")
+        db.execSQL("ALTER TABLE new_task RENAME TO task")
+        db.execSQL("CREATE INDEX task_thread ON task(thread_id, date)")
+        db.execSQL("CREATE INDEX task_state ON task(state)")
+        db.execSQL("CREATE INDEX task_final ON task(final_at)")
     }
 
     private fun createTask(db: SQLiteDatabase) {
@@ -180,6 +200,7 @@ class Db(context: Context, name: String?) : SQLiteOpenHelper(context, name, null
         if (oldVersion < 10) addParts(db)
         if (oldVersion < 11) addDays(db)
         addExceptions(db)
+        if (oldVersion < 13) addFinalAt(db)
     }
 
     private fun <T> query(sql: String, vararg args: Any, read: (Cursor) -> T): List<T> =
@@ -227,7 +248,7 @@ class Db(context: Context, name: String?) : SQLiteOpenHelper(context, name, null
 
     private fun readTask(c: Cursor) = Task(
         c.getLong(0), c.getString(1), LocalDate.parse(c.getString(2)), LocalTime.parse(c.getString(3)), State.valueOf(c.getString(4)),
-        c.getString(5), LocalDateTime.parse(c.getString(6)), LocalDateTime.parse(c.getString(7)), c.getInt(8) == 1,
+        c.getString(5), LocalDateTime.parse(c.getString(6)), c.getString(7)?.let(LocalDateTime::parse), c.getInt(8) == 1,
     )
 
     /** Every task a thread has generated, newest first. */
@@ -240,19 +261,19 @@ class Db(context: Context, name: String?) : SQLiteOpenHelper(context, name, null
             "GROUP BY thread_id HAVING sum(state = 'ACTIVE') = 0", today,
     ) { it.getLong(9) to readTask(it) }.toMap()
 
-    /** Finished and missed tasks, latest change first. */
+    /** Finished and missed tasks, latest first. */
     fun history(since: LocalDateTime? = null) = query(
-        "SELECT $TASK_COLUMNS FROM task WHERE state != 'ACTIVE' AND changed_at >= ? ORDER BY changed_at DESC",
+        "SELECT $TASK_COLUMNS FROM task WHERE final_at >= ? ORDER BY final_at DESC",
         since ?: "", read = ::readTask,
     )
 
-    /** Active tasks, and those whose state changed recently. Those of exceptions only from when their day begins, like all others. */
+    /** Active tasks, and those that were finished or missed recently. Those of exceptions only from when their day begins, like all others. */
     fun items(now: LocalDateTime): List<Item> {
         val blocks = blocks().associateBy { it.id }
         val threads = threads().associateBy { it.id }
         return query(
             "SELECT $TASK_COLUMNS, thread_id, $REPLACED FROM task " +
-                "WHERE state = 'ACTIVE' AND NOT $DELETED OR state != 'ACTIVE' AND changed_at >= ? ORDER BY thread_id, id",
+                "WHERE state = 'ACTIVE' AND NOT $DELETED OR final_at >= ? ORDER BY thread_id, id",
             now, recentSince(now),
         ) {
             val task = readTask(it)
@@ -265,14 +286,15 @@ class Db(context: Context, name: String?) : SQLiteOpenHelper(context, name, null
     /** Creates the tasks that are due to appear. A task still active when its thread's next one becomes due is missed. */
     // shortcut: days when the phone was off the whole time leave no missed tasks, add them here if the gaps matter
     fun generate(now: LocalDateTime) = transaction {
-        // Left over from a clock that was wrongly set ahead; they would block the real ones.
+        // The clock was wrongly set ahead: what was missed only then is not, and the tasks of days to come would block the real ones.
+        execSQL("UPDATE task SET state = 'ACTIVE', final_at = NULL WHERE state = 'MISSED' AND final_at > ? AND thread_id IS NOT NULL", arrayOf<Any>("$now"))
         execSQL("DELETE FROM task WHERE state = 'ACTIVE' AND date > ? AND NOT $EXCEPTION", arrayOf<Any>("${now.toLocalDate()}"))
         for (thread in threads()) {
             val date = thread.current(now) ?: continue
             val times = thread.timesOn(date)
             val once = thread.schedule.repeat == Repeat.ONCE
-            // A later task can exist after the schedule was edited; do not go back behind it.
-            if (!once && exists("SELECT 1 FROM task WHERE thread_id = ? AND date > ? AND NOT $EXCEPTION", thread.id, date)) continue
+            // A later task can exist after the schedule was edited; do not go back behind it. One after today was ticked while the clock was ahead.
+            if (!once && exists("SELECT 1 FROM task WHERE thread_id = ? AND date > ? AND date <= ? AND NOT $EXCEPTION", thread.id, date, now.toLocalDate())) continue
 
             val present = query("SELECT time FROM task WHERE thread_id = ? AND date = ?", thread.id, date) { LocalTime.parse(it.getString(0)) }
             val isNew = !exists("SELECT 1 FROM task WHERE thread_id = ? AND date <= ?", thread.id, date)
@@ -280,22 +302,24 @@ class Db(context: Context, name: String?) : SQLiteOpenHelper(context, name, null
             val wanted = if (isNew || present.isNotEmpty()) times.notReplaced(date, now) else times
             for (time in wanted - present.toSet()) addTask(thread, date, time, null, now)
 
-            if (thread.nextAfter(date) == null && !exists("SELECT 1 FROM task WHERE thread_id = ? AND (state = 'ACTIVE' OR changed_at >= ?)", thread.id, dayStart(now))) {
+            if (thread.nextAfter(date) == null && !exists("SELECT 1 FROM task WHERE thread_id = ? AND (state = 'ACTIVE' OR final_at >= ?)", thread.id, dayStart(now))) {
                 // Finished before today: the schedule has nothing left to do, its tasks stay as history.
                 execSQL("DELETE FROM thread WHERE id = ?", arrayOf<Any>(thread.id))
             }
         }
-        execSQL("UPDATE task SET state = 'MISSED', changed_at = ? WHERE state = 'ACTIVE' AND NOT $DELETED AND $REPLACED", arrayOf<Any>("$now", "$now"))
+        execSQL("UPDATE task SET state = 'MISSED', final_at = ? WHERE state = 'ACTIVE' AND NOT $DELETED AND $REPLACED", arrayOf<Any>("$now", "$now"))
     }
 
     /** Without a [comment] of its own it has that of the thread. */
     private fun SQLiteDatabase.addTask(thread: TaskThread, date: LocalDate, time: LocalTime, comment: String?, now: LocalDateTime) = execSQL(
-        "INSERT INTO task(thread_id, name, date, time, state, comment, comment_synced, created_at, changed_at) VALUES(?, ?, ?, ?, 'ACTIVE', ?, ?, ?, ?)",
-        arrayOf<Any>(thread.id, thread.name, "$date", "$time", comment ?: thread.comment, if (comment == null) 1 else 0, "$now", "$now"),
+        "INSERT INTO task(thread_id, name, date, time, state, comment, comment_synced, created_at) VALUES(?, ?, ?, ?, 'ACTIVE', ?, ?, ?)",
+        arrayOf<Any>(thread.id, thread.name, "$date", "$time", comment ?: thread.comment, if (comment == null) 1 else 0, "$now"),
     )
 
     fun setState(ids: Collection<Long>, state: State, now: LocalDateTime) = transaction {
-        for (id in ids) execSQL("UPDATE task SET state = ?, changed_at = ? WHERE id = ?", arrayOf<Any>(state.name, "$now", id))
+        for (id in ids) execSQL(
+            "UPDATE task SET state = ?1, final_at = CASE ?1 WHEN 'ACTIVE' THEN NULL ELSE ifnull(final_at, ?2) END WHERE id = ?3", arrayOf<Any>(state.name, "$now", id),
+        )
     }
 
     /** A comment that is different no longer follows the thread's. */
@@ -391,7 +415,7 @@ class Db(context: Context, name: String?) : SQLiteOpenHelper(context, name, null
         // Active and today's tasks follow a rename or a changed comment or time, older ones stay as they were.
         execSQL(
             "UPDATE task SET name = ?, comment = CASE comment_synced WHEN 1 THEN ? ELSE comment END " +
-                "WHERE thread_id = ? AND (state = 'ACTIVE' OR date = $NEWEST_DATE AND changed_at >= ?)",
+                "WHERE thread_id = ? AND (state = 'ACTIVE' OR date = $NEWEST_DATE AND final_at >= ?)",
             arrayOf<Any>(thread.name, thread.comment, id, "$today", "${dayStart(now)}"),
         )
         saveExceptions(oldThread?.exceptions.orEmpty(), thread, now)

@@ -41,7 +41,7 @@
     <string name="nothing_left">Nada mais a fazer.</string>
     <string name="removals_hint">Exclusões podem ser desfeitas no histórico</string>
     <string name="created">Criada</string>
-    <string name="state_changed">Estado alterado</string>
+    <string name="ended">Encerrada</string>
     <string name="notify_at">Notificar às</string>
     <string name="once_on">Uma vez em</string>
     <string name="on_date">Em</string>

@@ -41,7 +41,7 @@
     <string name="nothing_left">Nichts mehr zu tun.</string>
     <string name="removals_hint">Gelöschtes lässt sich im Verlauf wiederherstellen</string>
     <string name="created">Erstellt</string>
-    <string name="state_changed">Status geändert</string>
+    <string name="ended">Beendet</string>
     <string name="notify_at">Erinnern um</string>
     <string name="once_on">Einmal am</string>
     <string name="on_date">Am</string>

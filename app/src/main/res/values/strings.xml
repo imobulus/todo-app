@@ -41,7 +41,7 @@
     <string name="nothing_left">Nothing left to do.</string>
     <string name="removals_hint">Removals can be reverted in history</string>
     <string name="created">Created</string>
-    <string name="state_changed">State changed</string>
+    <string name="ended">Ended</string>
     <string name="notify_at">Notify at</string>
     <string name="once_on">Once on</string>
     <string name="on_date">On</string>

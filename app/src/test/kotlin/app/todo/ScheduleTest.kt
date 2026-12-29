@@ -164,7 +164,7 @@ class ScheduleTest {
 
     @Test fun exceptions() {
         fun tasks(date: String, vararg hours: Int) = d(date) to
-            hours.map { Task(0, "", d(date), LocalTime.of(it, 0), State.ACTIVE, "", at("2026-01-01T00:00"), at("2026-01-01T00:00"), true) }
+            hours.map { Task(0, "", d(date), LocalTime.of(it, 0), State.ACTIVE, "", at("2026-01-01T00:00"), null, true) }
         // Mondays; one is moved to the Sunday before, the next one is left out.
         val weekly = Schedule(listOf(LocalTime.of(9, 0)), d("2026-01-05"), Repeat.DAYS, 7)
         val t = TaskThread(name = "", schedule = weekly, exceptions = mapOf(tasks("2026-01-11", 20, 7), tasks("2026-01-12"), tasks("2026-01-19")))

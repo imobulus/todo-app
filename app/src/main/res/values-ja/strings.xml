@@ -41,7 +41,7 @@
     <string name="nothing_left">やることはもうありません。</string>
     <string name="removals_hint">削除したものは履歴から元に戻せます</string>
     <string name="created">作成日時</string>
-    <string name="state_changed">状態の変更日時</string>
+    <string name="ended">終了日時</string>
     <string name="notify_at">通知時刻</string>
     <string name="once_on">1回のみ</string>
     <string name="on_date">日付</string>

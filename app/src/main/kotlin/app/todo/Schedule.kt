@@ -82,7 +82,7 @@ data class TaskThread(
 
 /** One to be saved with a thread, whose name and comment it gets. */
 fun newTask(date: LocalDate, time: LocalTime, now: LocalDateTime = LocalDateTime.now(), comment: String? = null) =
-    Task(0, "", date, time, State.ACTIVE, comment.orEmpty(), now, now, commentSynced = comment == null)
+    Task(0, "", date, time, State.ACTIVE, comment.orEmpty(), now, finalAt = null, commentSynced = comment == null)
 
 /** Without those that a later one has already replaced. */
 fun List<LocalTime>.notReplaced(date: LocalDate, now: LocalDateTime) = filterNot { time -> any { it > time && date.atTime(it) <= now } }
