@@ -17,13 +17,19 @@ android {
     buildFeatures { compose = true }
     // Those of res/values*. Without it, a phone in a language that only the libraries have would mix it with English.
     androidResources { localeFilters += listOf("en", "de", "es", "fr", "it", "pl", "pt", "uk", "ru", "zh", "ja") }
+    signingConfigs {
+        // Began as this machine's debug key, hence the names. It must stay the same, or updates cannot install.
+        create("release") {
+            storeFile = file("${providers.systemProperty("user.home").get()}/.android/todo-release.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+    }
     buildTypes {
         // A separate app, because the emulator tests uninstall what they tested.
         debug { applicationIdSuffix = ".debug" }
-        release {
-            // shortcut: signed with this machine's debug key, make a real key before publishing anywhere
-            signingConfig = signingConfigs.getByName("debug")
-        }
+        release { signingConfig = signingConfigs.getByName("release") }
     }
 }
 

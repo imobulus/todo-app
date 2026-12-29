@@ -1,5 +1,5 @@
 #!/bin/sh
-# Tests and builds main, then tags it, pushes the tag and publishes the APK as a GitHub release.
+# Tests (on an emulator too) and builds main, then tags it, pushes the tag and publishes the APK as a GitHub release.
 # Usage: ./release [-p]
 # -p makes it a pre-release: the version gets -beta1, -beta2 and so on. Typing one with a dash does the same.
 set -e
@@ -40,7 +40,10 @@ version=${version#v}
 echo "$version" | grep -Eq '^[0-9]+(\.[0-9]+)*(-[A-Za-z0-9.]+)?$' || fail "Not a version: $version"
 ! tagged "$version" || fail "v$version exists already"
 
-./gradlew -q testDebugUnitTest assembleRelease -PreleaseName="$version"
+# Only on the emulator, also if a phone is connected
+ANDROID_SERIAL=$(./start-emulator)
+export ANDROID_SERIAL
+./gradlew -q testDebugUnitTest connectedDebugAndroidTest assembleRelease -PreleaseName="$version"
 apk=app/build/outputs/todo-$version.apk
 cp app/build/outputs/apk/release/app-release.apk "$apk"
 
