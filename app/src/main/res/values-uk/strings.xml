@@ -79,8 +79,11 @@
     <string name="restore">Відновити %s</string>
     <string name="left_handed">Для шульги</string>
     <string name="persistent_notification">Постійне сповіщення</string>
+    <string name="theme">Тема</string>
+    <string name="light">Світла</string>
+    <string name="dark">Темна</string>
     <string name="language">Мова</string>
-    <string name="phone_language">Як на телефоні</string>
+    <string name="as_phone">Як на телефоні</string>
     <string name="channel">Невиконані завдання</string>
     <string name="snooze">Відкласти</string>
     <string name="minutes">%d хв</string>

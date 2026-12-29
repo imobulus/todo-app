@@ -79,8 +79,11 @@
     <string name="restore">Restaurar %s</string>
     <string name="left_handed">Para canhotos</string>
     <string name="persistent_notification">Notificação permanente</string>
+    <string name="theme">Tema</string>
+    <string name="light">Claro</string>
+    <string name="dark">Escuro</string>
     <string name="language">Idioma</string>
-    <string name="phone_language">O do telefone</string>
+    <string name="as_phone">O do telefone</string>
     <string name="channel">Tarefas pendentes</string>
     <string name="snooze">Adiar</string>
     <string name="minutes">%d min</string>

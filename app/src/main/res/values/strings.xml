@@ -79,8 +79,11 @@
     <string name="restore">Restore %s</string>
     <string name="left_handed">Left-handed</string>
     <string name="persistent_notification">Persistent notification</string>
+    <string name="theme">Theme</string>
+    <string name="light">Light</string>
+    <string name="dark">Dark</string>
     <string name="language">Language</string>
-    <string name="phone_language">Same as phone</string>
+    <string name="as_phone">Same as phone</string>
     <string name="channel">Tasks left</string>
     <string name="snooze">Snooze</string>
     <string name="minutes">%dmin</string>

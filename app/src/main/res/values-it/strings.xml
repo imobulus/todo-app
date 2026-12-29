@@ -79,8 +79,11 @@
     <string name="restore">Ripristina %s</string>
     <string name="left_handed">Per mancini</string>
     <string name="persistent_notification">Notifica permanente</string>
+    <string name="theme">Tema</string>
+    <string name="light">Chiaro</string>
+    <string name="dark">Scuro</string>
     <string name="language">Lingua</string>
-    <string name="phone_language">Quella del telefono</string>
+    <string name="as_phone">Come il telefono</string>
     <string name="channel">Attività rimaste</string>
     <string name="snooze">Posticipa</string>
     <string name="minutes">%d min</string>

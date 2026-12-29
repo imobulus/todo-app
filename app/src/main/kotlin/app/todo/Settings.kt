@@ -46,6 +46,9 @@ private val LANGUAGES = listOf("de", "en", "es", "fr", "it", "pl", "pt", "uk", "
 /** One of [LANGUAGES], or empty to follow the phone. */
 private var language = ""
 
+/** Whether to be dark, or null to follow the phone. */
+private var dark: Boolean? = null
+
 /** The language of the texts that are shown, which is English if the phone has one that is not in [LANGUAGES]. */
 lateinit var textLocale: Locale
     private set
@@ -63,11 +66,13 @@ lateinit var momentFormat: DateTimeFormatter
 fun String.capitalized() = replaceFirstChar { it.titlecase(textLocale) }
 
 /** What differs from the phone's configuration, or null. */
-fun languageConfiguration() =
-    if (language.isEmpty()) null else Configuration().apply { setLocale(Locale.forLanguageTag(language)) }
+fun ownConfiguration() = if (language.isEmpty() && dark == null) null else Configuration().apply {
+    if (language.isNotEmpty()) setLocale(Locale.forLanguageTag(language))
+    dark?.let { uiMode = if (it) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO }
+}
 
 /** For texts outside of the activity, which has the right language itself. */
-fun Context.localized(): Context = languageConfiguration()?.let(::createConfigurationContext) ?: this
+fun Context.localized(): Context = ownConfiguration()?.let(::createConfigurationContext) ?: this
 
 private fun prefs(context: Context) = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
 
@@ -76,6 +81,7 @@ fun loadSettings(context: Context) {
     leftHanded = prefs(context).getBoolean("leftHanded", false)
     persistentNotification = prefs(context).getBoolean("persistentNotification", true)
     language = prefs(context).getString("language", "").orEmpty()
+    dark = prefs(context).run { if (contains("dark")) getBoolean("dark", false) else null }
     val texts = context.localized()
     textLocale = Locale.forLanguageTag(texts.getString(R.string.language_tag))
     val year = texts.getString(R.string.date_year)
@@ -106,21 +112,33 @@ fun SettingsScreen(close: () -> Unit) {
                 prefs(context).edit { putBoolean("persistentNotification", it) }
                 unsnooze(context)
             }
-            Row(
-                Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 16.dp, end = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
+            val asPhone = stringResource(R.string.as_phone)
+            ChoiceRow(
+                R.drawable.ic_theme, stringResource(R.string.theme),
+                mapOf(null to asPhone, false to stringResource(R.string.light), true to stringResource(R.string.dark)), dark,
             ) {
-                Icon(painterResource(R.drawable.ic_language), null, tint = MaterialTheme.colorScheme.outline)
-                Text(stringResource(R.string.language), Modifier.weight(1f).padding(start = 12.dp))
-                val names = LANGUAGES.associateWith { tag -> Locale.forLanguageTag(tag).let { it.getDisplayLanguage(it).capitalized() } }
-                Dropdown(mapOf("" to stringResource(R.string.phone_language)) + names, language) {
-                    prefs(context).edit { putString("language", it) }
-                    activity?.recreate() // reads it
-                }
+                prefs(context).edit { if (it == null) remove("dark") else putBoolean("dark", it) }
+                activity?.recreate() // reads it
+            }
+            val names = LANGUAGES.associateWith { tag -> Locale.forLanguageTag(tag).let { it.getDisplayLanguage(it).capitalized() } }
+            ChoiceRow(R.drawable.ic_language, stringResource(R.string.language), mapOf("" to asPhone) + names, language) {
+                prefs(context).edit { putString("language", it) }
+                activity?.recreate()
             }
         }
     }
 }
+
+@Composable
+private fun <T> ChoiceRow(icon: Int, label: String, names: Map<T, String>, selected: T, onSelect: (T) -> Unit) =
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(start = 16.dp, end = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(painterResource(icon), null, tint = MaterialTheme.colorScheme.outline)
+        Text(label, Modifier.weight(1f).padding(start = 12.dp))
+        Dropdown(names, selected, onSelect)
+    }
 
 @Composable
 fun SwitchRow(label: String, on: Boolean, indent: Dp = 16.dp, onChange: (Boolean) -> Unit) =

@@ -79,8 +79,11 @@
     <string name="restore">恢复%s</string>
     <string name="left_handed">左手模式</string>
     <string name="persistent_notification">常驻通知</string>
+    <string name="theme">主题</string>
+    <string name="light">浅色</string>
+    <string name="dark">深色</string>
     <string name="language">语言</string>
-    <string name="phone_language">跟随手机</string>
+    <string name="as_phone">跟随手机</string>
     <string name="channel">剩余任务</string>
     <string name="snooze">稍后提醒</string>
     <string name="minutes">%d分钟</string>

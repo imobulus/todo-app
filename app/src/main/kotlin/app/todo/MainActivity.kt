@@ -46,10 +46,10 @@ class MainActivity : ComponentActivity() {
     override fun attachBaseContext(base: Context) {
         loadSettings(base)
         super.attachBaseContext(base)
-        languageConfiguration()?.let(::applyOverrideConfiguration)
+        ownConfiguration()?.let(::applyOverrideConfiguration)
     }
 
-    /** Changing the language there restarts the activity. */
+    /** Changing the language or theme there restarts the activity. */
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         (screen as? Screen.Settings)?.let { outState.putBoolean(SETTINGS_ON_ALL, it.back == Screen.All) }
