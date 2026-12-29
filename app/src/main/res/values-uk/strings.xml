@@ -80,6 +80,7 @@
     <string name="restore">Відновити %s</string>
     <string name="left_handed">Для шульги</string>
     <string name="persistent_notification">Постійне сповіщення</string>
+    <string name="cloud_backup">Резервне копіювання Google</string>
     <string name="theme">Тема</string>
     <string name="light">Світла</string>
     <string name="dark">Темна</string>

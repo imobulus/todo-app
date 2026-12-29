@@ -80,6 +80,7 @@
     <string name="restore">%sを元に戻す</string>
     <string name="left_handed">左利き用</string>
     <string name="persistent_notification">通知を常に表示</string>
+    <string name="cloud_backup">Google バックアップ</string>
     <string name="theme">テーマ</string>
     <string name="light">ライト</string>
     <string name="dark">ダーク</string>

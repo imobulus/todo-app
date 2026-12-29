@@ -80,6 +80,7 @@
     <string name="restore">恢复%s</string>
     <string name="left_handed">左手模式</string>
     <string name="persistent_notification">常驻通知</string>
+    <string name="cloud_backup">Google 备份</string>
     <string name="theme">主题</string>
     <string name="light">浅色</string>
     <string name="dark">深色</string>

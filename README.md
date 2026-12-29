@@ -1,6 +1,6 @@
 # Todo
 
-Android to-do list with blocks, repeating tasks and one sticky notification. Everything stays on the phone.
+Android to-do list with blocks, repeating tasks and one sticky notification. Everything stays on the phone, except that Android's own backup, if it is on, copies the tasks to your Google account. "Google backup" in the settings turns that off for this app; a copy made before stays there until Google or you delete it.
 
 ## Model
 

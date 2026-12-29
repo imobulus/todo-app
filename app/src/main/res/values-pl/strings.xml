@@ -80,6 +80,7 @@
     <string name="restore">Przywróć: %s</string>
     <string name="left_handed">Dla leworęcznych</string>
     <string name="persistent_notification">Stałe powiadomienie</string>
+    <string name="cloud_backup">Kopia zapasowa Google</string>
     <string name="theme">Motyw</string>
     <string name="light">Jasny</string>
     <string name="dark">Ciemny</string>

@@ -80,6 +80,7 @@
     <string name="restore">Ripristina %s</string>
     <string name="left_handed">Per mancini</string>
     <string name="persistent_notification">Notifica permanente</string>
+    <string name="cloud_backup">Backup di Google</string>
     <string name="theme">Tema</string>
     <string name="light">Chiaro</string>
     <string name="dark">Scuro</string>

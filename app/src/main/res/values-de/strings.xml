@@ -80,6 +80,7 @@
     <string name="restore">%s wiederherstellen</string>
     <string name="left_handed">Linkshändig</string>
     <string name="persistent_notification">Dauerhafte Benachrichtigung</string>
+    <string name="cloud_backup">Google-Backup</string>
     <string name="theme">Design</string>
     <string name="light">Hell</string>
     <string name="dark">Dunkel</string>

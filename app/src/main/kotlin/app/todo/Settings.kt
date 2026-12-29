@@ -19,6 +19,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -76,6 +77,9 @@ fun Context.localized(): Context = ownConfiguration()?.let(::createConfiguration
 
 private fun prefs(context: Context) = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
 
+/** Whether Android may back up the tasks to the user's Google account. */
+fun cloudBackup(context: Context) = prefs(context).getBoolean("cloudBackup", true)
+
 /** Call before anything is shown, notifications included. */
 fun loadSettings(context: Context) {
     leftHanded = prefs(context).getBoolean("leftHanded", false)
@@ -111,6 +115,11 @@ fun SettingsScreen(close: () -> Unit) {
                 persistentNotification = it
                 prefs(context).edit { putBoolean("persistentNotification", it) }
                 unsnooze(context)
+            }
+            var backup by remember { mutableStateOf(cloudBackup(context)) }
+            SwitchRow(stringResource(R.string.cloud_backup), backup) {
+                backup = it
+                prefs(context).edit { putBoolean("cloudBackup", it) }
             }
             val asPhone = stringResource(R.string.as_phone)
             ChoiceRow(
