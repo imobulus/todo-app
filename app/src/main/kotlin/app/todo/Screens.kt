@@ -941,16 +941,41 @@ fun AllScreen(cross: () -> Float, go: (Screen) -> Unit) {
         if (name.isNotEmpty()) addThread(db, context, name, block)
     }
 
+    /** A tap opens it, except on the right quarter, where it shows the actions like on a block. */
     @Composable
-    fun ThreadRow(thread: TaskThread, block: Block? = null) = ListItem(
-        supportingContent = {
-            val task = finished[thread.id]
-            if (block == null || !thread.linked) ScheduleLine(thread.schedule, block?.schedule, task) else if (task != null) StateText(task.state, "")
-        },
-        colors = ListItemDefaults.colors(containerColor = Color.Transparent), // lets the drop highlight show
-        modifier = Modifier.dragRow(drag, Dragged(thread.id, isBlock = false), thread.name).clickable { go(Screen.EditThread(thread, null, Screen.All)) }
-            .padding(start = FOLD_WIDTH + TASK_INDENT - 16.dp),
-    ) { Text(thread.name) }
+    fun ThreadRow(thread: TaskThread, block: Block? = null) = key(thread.id) {
+        val edit = { go(Screen.EditThread(thread, null, Screen.All)) }
+        val row = "thread ${thread.id}"
+        Deletable({
+            db.deleteThread(thread.id, LocalDateTime.now())
+            afterDelete(context)
+        }) { deleting, delete ->
+            Box(Modifier.dragRow(drag, Dragged(thread.id, isBlock = false), thread.name), contentAlignment = Alignment.CenterEnd) {
+                ListItem(
+                    supportingContent = {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            val task = finished[thread.id]
+                            if (block == null || !thread.linked) ScheduleLine(thread.schedule, block?.schedule, task) else if (task != null) StateText(task.state, "")
+                            if (thread.comment.isNotEmpty()) SmallGreyText(thread.comment)
+                        }
+                    },
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent), // lets the drop highlight show
+                    modifier = Modifier.clickable(onClick = edit).padding(start = FOLD_WIDTH + TASK_INDENT - 16.dp),
+                ) { Text(thread.name) }
+                val actionsLabel = stringResource(R.string.actions_for, thread.name)
+                Row(Modifier.matchParentSize()) {
+                    Spacer(Modifier.weight(3f))
+                    Box(Modifier.weight(1f).fillMaxHeight().showsActions { actions.show(row) }.semantics { contentDescription = actionsLabel })
+                }
+                Box(Modifier.padding(end = 8.dp)) {
+                    FadingButtons(actions.row == row && !deleting, if (deleting) ExitTransition.None else SLOW_FADE) {
+                        GreyButton(R.drawable.ic_change, stringResource(R.string.edit), NARROW, edit)
+                        GreyButton(R.drawable.ic_trash, stringResource(R.string.delete), NARROW, delete)
+                    }
+                }
+            }
+        }
+    }
 
     Scaffold(
         topBar = {
