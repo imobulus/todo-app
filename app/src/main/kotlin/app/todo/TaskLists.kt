@@ -8,29 +8,31 @@ enum class Place { CURRENT, UPCOMING, FINISHED }
 private const val EMPTY_BLOCK_MINUTES = 30L
 
 /**
- * The lists of the current tasks. Ticks do not move a task to another one and blocks do not go away until the app is
- * loaded again, so that nothing moves under a finger.
+ * The lists of the current tasks. They are made when the screen is loaded. After that only what the user adds or deletes
+ * changes them: a task that is ticked, becomes due or is missed stays where it is, so that nothing moves under a finger.
  */
 class TaskLists {
     private var loadedAt = LocalDateTime.MIN
     private val places = linkedMapOf<Long, Place>()
     private val shownBlocks = mutableMapOf<Long, Boolean>()
 
-    /** What was deleted after [loadedAt] is gone at once. */
+    /** Threads that the user added after [loadedAt], whose tasks are to show at once. */
+    val added = mutableSetOf<Long>()
+
     fun arrange(items: List<Item>, loadedAt: LocalDateTime, now: LocalDateTime): Map<Place, List<Item>> {
-        if (loadedAt != this.loadedAt) {
+        val loads = loadedAt != this.loadedAt
+        if (loads) {
             this.loadedAt = loadedAt
             places.clear()
             shownBlocks.clear()
+            added.clear()
         }
-        val shown = items.filter { it.task.state != State.MISSED && (it.deletedAt == null || it.deletedAt < loadedAt) }
-        for (item in shown.sortedByDescending { it.task.finalAt ?: LocalDateTime.MIN }) {
-            val new = if (item.done) Place.FINISHED else if (item.due > now) Place.UPCOMING else Place.CURRENT
-            val old = places[item.task.id]
-            // Becoming due does move it.
-            if (old == null || old != Place.FINISHED && new != Place.FINISHED) places[item.task.id] = new
+        for (item in items.sortedByDescending { it.task.finalAt ?: LocalDateTime.MIN }) {
+            if (item.task.id !in places && item.task.state != State.MISSED && (loads || item.thread?.id in added))
+                places[item.task.id] = if (item.done) Place.FINISHED else if (item.due > now) Place.UPCOMING else Place.CURRENT
         }
         val order = places.keys.withIndex().associate { it.value to it.index }
+        val shown = items.filter { it.deletedAt == null || it.deletedAt < loadedAt }
         return Place.entries.associateWith { place ->
             val list = shown.filter { places[it.task.id] == place }
             if (place == Place.FINISHED) list.sortedBy { order[it.task.id] } else list.sortedBy { it.due }

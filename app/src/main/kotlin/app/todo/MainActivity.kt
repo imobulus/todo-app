@@ -80,7 +80,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        loadedAt = LocalDateTime.now()
+        reload()
     }
 
     override fun onResume() {
@@ -97,8 +97,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun reload() {
-        loadedAt = LocalDateTime.now()
         refresh(this)
+        loadedAt = LocalDateTime.now()
     }
 
     private fun openNotificationSettings() =

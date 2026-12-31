@@ -37,6 +37,9 @@ data class Item(
 ) {
     val due: LocalDateTime get() = task.date.atTime(task.time)
     val done get() = task.state != State.ACTIVE
+
+    /** Unlike [done] not when it was missed, as it can still be ticked while it is listed. */
+    val ticked get() = task.state == State.DONE || task.state == State.SKIPPED
 }
 
 /** Whether the next task of its thread has become due. That is when an active task becomes missed. The parameter is the time now. */
@@ -302,14 +305,14 @@ class Db(context: Context, name: String?) : SQLiteOpenHelper(context, name, null
         since ?: "", read = ::readTask,
     )
 
-    /** Active tasks, and those that were finished or missed recently. Those of exceptions only from when their day begins, like all others. */
-    fun items(now: LocalDateTime): List<Item> {
+    /** Active tasks, and those that ended after [since]. Those of exceptions only from when their day begins, like all others. */
+    fun items(now: LocalDateTime, since: LocalDateTime = recentSince(now)): List<Item> {
         val blocks = blocks().associateBy { it.id }
         val threads = threads().associateBy { it.id }
         return query(
             "SELECT $TASK_COLUMNS, thread_id, $REPLACED, (SELECT deleted_at FROM thread WHERE thread.id = task.thread_id) FROM task " +
                 "WHERE state = 'ACTIVE' AND NOT $DELETED OR final_at >= ? ORDER BY thread_id, id",
-            now, recentSince(now),
+            now, since,
         ) {
             val task = readTask(it)
             val replaced = it.getInt(10) == 1

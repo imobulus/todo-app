@@ -26,11 +26,18 @@ class TaskListsTest {
         assertEquals(listOf(listOf(5L, 2L), listOf(), listOf(4L, 1L, 3L)), arrange(later, later, *items))
     }
 
-    @Test fun whatIsNewDueMissedOrDeletedShowsAtOnce() {
+    @Test fun onlyWhatTheUserAddsOrDeletesShowsAtOnce() {
         arrange(ten, ten, item(1, 8), item(2, 11), done(3, 7, ten.minusHours(1)))
+        // 2 is due and replaced 1; 4 was generated.
         val eleven = ten.plusHours(1)
-        assertEquals(listOf(listOf(2L, 4L), listOf(5L), listOf(3L)), arrange(ten, eleven, item(1, 8, State.MISSED, eleven), item(2, 11), done(3, 7, ten.minusHours(1)), item(4, 11), item(5, 15)))
-        assertEquals(listOf(listOf(2L), listOf<Long>(), listOf()), arrange(ten, eleven, item(2, 11), done(3, 7, ten.minusHours(1), deletedAt = eleven), done(4, 11, eleven, deletedAt = eleven)))
+        val items = arrayOf(item(1, 8, State.MISSED, eleven), item(2, 11), done(3, 7, ten.minusHours(1)), item(4, 15))
+        assertEquals(listOf(listOf(1L), listOf(2L), listOf(3L)), arrange(ten, eleven, *items))
+        lists.added += 9
+        val new = item(5, 11).copy(thread = TaskThread(9, "", schedule = onceAt(eleven)))
+        assertEquals(listOf(listOf(1L, 5L), listOf(2L), listOf(3L)), arrange(ten, eleven, *items, new))
+        val deleted = done(3, 7, ten.minusHours(1), deletedAt = eleven)
+        assertEquals(listOf(listOf(1L), listOf(2L), listOf<Long>()), arrange(ten, eleven, items[0], items[1], deleted))
+        assertEquals(listOf(listOf(2L), listOf(4L), listOf(3L)), arrange(eleven.plusMinutes(1), eleven, items[0], items[1], deleted, items[3]))
     }
 
     @Test fun blocksStayForHalfAnHour() {

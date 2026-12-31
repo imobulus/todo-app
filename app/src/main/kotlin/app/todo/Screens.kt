@@ -120,6 +120,7 @@ private fun readableMillis(millis: Long) =
 private fun addThread(db: Db, context: Context, name: String, block: Block): Item? {
     val now = LocalDateTime.now()
     val id = db.save(TaskThread(name = name, blockId = block.id, schedule = block.schedule.forThread(now.toLocalDate()), linked = true), now)
+    taskLists.added += id
     refresh(context)
     return db.items(now).find { it.thread?.id == id }
 }
@@ -132,9 +133,10 @@ private enum class Drawer(val icon: Int, val label: Int) {
 fun CurrentScreen(cross: () -> Float, loadedAt: LocalDateTime, notificationsOn: Boolean, openSettings: () -> Unit, reload: () -> Unit, go: (Screen) -> Unit) {
     val context = LocalContext.current
     val db = Db.get(context)
-    val now = remember(version) { LocalDateTime.now() }
-    val items = remember(version) { db.items(now) }
-    val lists = remember(version, loadedAt) { taskLists.arrange(items, loadedAt, now) }
+    // Coming here from another screen loads as well.
+    val shownAt = remember(loadedAt) { LocalDateTime.now() }
+    val items = remember(version, shownAt) { db.items(LocalDateTime.now(), recentSince(shownAt)) }
+    val lists = remember(items, shownAt) { taskLists.arrange(items, shownAt, LocalDateTime.now()) }
     val current = lists.getValue(Place.CURRENT)
     val blocks = remember(version) { db.blocks() }
     val drag = remember { BlockDrag(db) { refresh(context) } }.apply { order = blocks.map { it.id } }
@@ -162,7 +164,7 @@ fun CurrentScreen(cross: () -> Float, loadedAt: LocalDateTime, notificationsOn: 
     }
 
     fun tick(list: List<Item>) {
-        val keys = list.filter { !it.done }.map { it.task.id }.toSet()
+        val keys = list.filter { !it.ticked }.map { it.task.id }.toSet()
         db.setState(keys, State.DONE, LocalDateTime.now())
         options = options + listOf(keys)
         taps++
@@ -213,9 +215,9 @@ fun CurrentScreen(cross: () -> Float, loadedAt: LocalDateTime, notificationsOn: 
             val row = "task ${item.task.id}"
             val box = @Composable {
                 Checkbox(
-                    item.done, { if (it) tick(listOf(item)) else untick(setOf(item.task.id)) },
+                    item.ticked, { if (it) tick(listOf(item)) else untick(setOf(item.task.id)) },
                     Modifier.semantics { contentDescription = item.task.name },
-                    enabled = !item.done || item.thread != null, // without a thread there is no going back to active
+                    enabled = !item.ticked || item.thread != null, // without a thread there is no going back to active
                 )
             }
             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -223,8 +225,8 @@ fun CurrentScreen(cross: () -> Float, loadedAt: LocalDateTime, notificationsOn: 
                 val start = if (leftHanded) 0.dp else if (inBlock) FOLD_WIDTH + TASK_INDENT - 8.dp else FOLD_WIDTH - 8.dp // the row has 8 dp
                 Column(Modifier.weight(1f).showsActions { actions.show(row) }.padding(start = start, top = 8.dp, bottom = 8.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.weight(1f, fill = false)) { TickText(item.task.name, item.done) }
-                        if (!item.done && item.due < dayStart(LocalDateTime.now())) Icon(
+                        Box(Modifier.weight(1f, fill = false)) { TickText(item.task.name, item.ticked) }
+                        if (!item.ticked && item.due < dayStart(shownAt)) Icon(
                             painterResource(R.drawable.ic_clock), stringResource(R.string.overdue),
                             Modifier.padding(start = 6.dp).size(16.dp), tint = MaterialTheme.colorScheme.error,
                         )
@@ -255,7 +257,7 @@ fun CurrentScreen(cross: () -> Float, loadedAt: LocalDateTime, notificationsOn: 
 
     Scaffold(
         topBar = {
-            Header({ Text(now.format(dateFormat).capitalized()) }) { SettingsButton { go(Screen.Settings(Screen.Current)) } }
+            Header({ Text(shownAt.format(dateFormat).capitalized()) }) { SettingsButton { go(Screen.Settings(Screen.Current)) } }
         },
         floatingActionButton = {
             MainButtons(cross, stringResource(R.string.all_tasks), { go(Screen.All) }) {
@@ -281,7 +283,7 @@ fun CurrentScreen(cross: () -> Float, loadedAt: LocalDateTime, notificationsOn: 
             items(shown, key = { it.id }) { block ->
                 val group = current.filter { it.block?.id == block.id }
                 val keys = group.map { it.task.id }.toSet()
-                val done = group.isNotEmpty() && group.all { it.done }
+                val done = group.isNotEmpty() && group.all { it.ticked }
                 Column(Modifier.dropTarget(drag, block.id).padding(vertical = 4.dp)) {
                     BlockHeader(block, Modifier.dragRow(drag, Dragged(block.id, isBlock = true), block.name)) { deleting, delete ->
                         BlockTitle(block, done, dim = group.isEmpty(), foldedToday) { actions.show(block.id) }

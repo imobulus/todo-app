@@ -38,14 +38,19 @@ var version by mutableIntStateOf(0)
 
 private fun LocalDateTime.millis() = atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
 
-/** Generates new tasks, then brings the notification, the next alarm and the open screen in line with the database. Call after every change. */
+/** Call after every change that the user makes in the app. */
 fun refresh(context: Context) {
+    refreshInBackground(context)
+    version++
+}
+
+/** Generates new tasks, then brings the notification and the next alarm in line with the database. An open screen stays as it is. */
+private fun refreshInBackground(context: Context) {
     val prefs = context.getSharedPreferences("notifier", Context.MODE_PRIVATE)
     val now = LocalDateTime.now()
     val nowMs = now.millis()
     val db = Db.get(context)
     db.generate(now)
-    version++
     val items = db.items(now)
     val due = items.filter { !it.done && it.due <= now }.sortedBy { it.due }
 
@@ -142,7 +147,7 @@ class Receiver : BroadcastReceiver() {
                 prefs.edit { putLong("choiceUntil", now + CHOICE_MILLIS) }
                 // Alarms are not this precise; the one that refresh() sets is for when Android has stopped the app by then.
                 val app = context.applicationContext
-                Handler(Looper.getMainLooper()).postDelayed({ refresh(app) }, CHOICE_MILLIS + 50)
+                Handler(Looper.getMainLooper()).postDelayed({ refreshInBackground(app) }, CHOICE_MILLIS + 50)
             }
             DISMISSED -> prefs.edit { putBoolean("dismissed", true) }
             SNOOZE -> prefs.edit {
@@ -150,6 +155,6 @@ class Receiver : BroadcastReceiver() {
                 putLong("snoozeUntil", now + minutes(intent.getIntExtra("minutes", 0)))
             }
         }
-        refresh(context)
+        refreshInBackground(context)
     }
 }
