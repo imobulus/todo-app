@@ -129,11 +129,13 @@ private enum class Drawer(val icon: Int, val label: Int) {
 }
 
 @Composable
-fun CurrentScreen(cross: () -> Float, openedAt: LocalDateTime, notificationsOn: Boolean, openSettings: () -> Unit, go: (Screen) -> Unit) {
+fun CurrentScreen(cross: () -> Float, loadedAt: LocalDateTime, notificationsOn: Boolean, openSettings: () -> Unit, reload: () -> Unit, go: (Screen) -> Unit) {
     val context = LocalContext.current
     val db = Db.get(context)
     val now = remember(version) { LocalDateTime.now() }
-    val items = remember(version) { db.items(now).sortedBy { it.due } }
+    val items = remember(version) { db.items(now) }
+    val lists = remember(version, loadedAt) { taskLists.arrange(items, loadedAt, now) }
+    val current = lists.getValue(Place.CURRENT)
     val blocks = remember(version) { db.blocks() }
     val drag = remember { BlockDrag(db) { refresh(context) } }.apply { order = blocks.map { it.id } }
     val actions = rememberActions()
@@ -153,15 +155,6 @@ fun CurrentScreen(cross: () -> Float, openedAt: LocalDateTime, notificationsOn: 
         }
     }
 
-    // Ticked tasks keep their place until the app is opened again, so nothing moves under a finger.
-    val inPlace = items.filter {
-        !it.done || it.thread != null && it.task.state != State.MISSED && it.task.finalAt!! >= openedAt
-    }
-    // A task ticked before its time was upcoming then, and stays there.
-    val (upcoming, current) = inPlace.partition { it.due > (it.task.finalAt ?: now) }
-    // Also those that are still in their place above.
-    val finished = items.filter { it.task.state in setOf(State.DONE, State.SKIPPED) }
-        .sortedByDescending { it.task.finalAt }
     var viewing by remember { mutableStateOf<Task?>(null) }
 
     fun open(item: Item) {
@@ -214,10 +207,10 @@ fun CurrentScreen(cross: () -> Float, openedAt: LocalDateTime, notificationsOn: 
         afterDelete(context)
     }) { deleting, delete ->
         Box(
-            Modifier.dragRow(drag, item.thread?.let { Dragged(it.id, isBlock = false, if (inFinished) -item.task.id else item.task.id) }, item.task.name).fillMaxWidth().padding(horizontal = 8.dp),
+            Modifier.dragRow(drag, item.thread?.let { Dragged(it.id, isBlock = false, item.task.id) }, item.task.name).fillMaxWidth().padding(horizontal = 8.dp),
             contentAlignment = Alignment.CenterEnd,
         ) {
-            val row = "task ${item.task.id} $inFinished"
+            val row = "task ${item.task.id}"
             val box = @Composable {
                 Checkbox(
                     item.done, { if (it) tick(listOf(item)) else untick(setOf(item.task.id)) },
@@ -242,7 +235,7 @@ fun CurrentScreen(cross: () -> Float, openedAt: LocalDateTime, notificationsOn: 
                 }
                 if (!leftHanded) box()
             }
-            RowEnd(options.find { it == setOf(item.task.id) && !inFinished }, actions.row == row, deleting, Modifier.padding(end = if (leftHanded) 0.dp else 48.dp)) {
+            RowEnd(options.find { it == setOf(item.task.id) }, actions.row == row, deleting, Modifier.padding(end = if (leftHanded) 0.dp else 48.dp)) {
                 if (item.thread != null) GreyButton(R.drawable.ic_trash, stringResource(R.string.delete), onClick = delete)
                 GreyButton(R.drawable.ic_change, stringResource(R.string.edit)) { open(item) }
             }
@@ -271,7 +264,7 @@ fun CurrentScreen(cross: () -> Float, openedAt: LocalDateTime, notificationsOn: 
         },
         floatingActionButtonPosition = if (leftHanded) FabPosition.Start else FabPosition.End,
     ) { padding ->
-        DragList(drag, padding) {
+        DragList(drag, padding, reload) {
             if (!notificationsOn) item {
                 Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(stringResource(R.string.notifications_off), Modifier.weight(1f), MaterialTheme.colorScheme.error)
@@ -284,7 +277,7 @@ fun CurrentScreen(cross: () -> Float, openedAt: LocalDateTime, notificationsOn: 
                     current.filter { it.block == null }.forEach { key(it.task.id) { ItemRow(it) } }
                 }
             }
-            val shown = blocks.filter { block -> current.any { it.block?.id == block.id } || newBlocks[block.id]?.let { it >= openedAt } == true }
+            val shown = blocks.filter { block -> taskLists.shows(block, hasTasks = current.any { it.block?.id == block.id }) }
             items(shown, key = { it.id }) { block ->
                 val group = current.filter { it.block?.id == block.id }
                 val keys = group.map { it.task.id }.toSet()
@@ -315,7 +308,7 @@ fun CurrentScreen(cross: () -> Float, openedAt: LocalDateTime, notificationsOn: 
                 }
             }
             if (adding == NEW_BLOCK) item(key = "new block") {
-                NewBlockField({ newBlocks[it] = LocalDateTime.now() }) { adding = null }
+                NewBlockField { adding = null }
             }
             item(key = "drawers") {
                 Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -334,8 +327,8 @@ fun CurrentScreen(cross: () -> Float, openedAt: LocalDateTime, notificationsOn: 
                     AddBlockButton { adding = NEW_BLOCK }
                 }
             }
-            if (drawer == Drawer.UPCOMING) items(upcoming, key = { "upcoming ${it.task.id}" }) { ItemRow(it, time = true) }
-            if (drawer == Drawer.FINISHED) items(finished, key = { "finished ${it.task.id}" }) { ItemRow(it, inFinished = true) }
+            if (drawer == Drawer.UPCOMING) items(lists.getValue(Place.UPCOMING), key = { "upcoming ${it.task.id}" }) { ItemRow(it, time = true) }
+            if (drawer == Drawer.FINISHED) items(lists.getValue(Place.FINISHED), key = { "finished ${it.task.id}" }) { ItemRow(it, inFinished = true) }
             item { Spacer(Modifier.height(88.dp)) } // keeps the last row clear of the button
         }
     }
@@ -388,7 +381,7 @@ private fun Deletable(onDelete: () -> Unit, content: @Composable (deleting: Bool
     val delete by rememberUpdatedState(onDelete)
     if (deleting) LaunchedEffect(Unit) {
         delay(700)
-        deleting = false // a finished task stays listed without its thread
+        deleting = false // or leaving would delete it once more
         delete()
     }
     DisposableEffect(Unit) { onDispose { if (deleting) delete() } }
@@ -528,10 +521,10 @@ private fun NameField(label: String, bold: Boolean, onCancel: () -> Unit, modifi
 
 /** Adds the block that is typed into it. */
 @Composable
-private fun NewBlockField(onAdded: (Long) -> Unit = {}, onClose: () -> Unit) {
+private fun NewBlockField(onClose: () -> Unit) {
     val context = LocalContext.current
     NameField(stringResource(R.string.block_name), bold = true, onClose, Modifier.padding(start = FOLD_WIDTH)) {
-        if (it.isNotEmpty()) onAdded(Db.get(context).save(Block(name = it, schedule = onceAt(LocalDateTime.now())), LocalDateTime.now()))
+        if (it.isNotEmpty()) Db.get(context).save(Block(name = it, schedule = onceAt(LocalDateTime.now())), LocalDateTime.now())
         onClose()
         refresh(context)
     }
@@ -798,8 +791,8 @@ private const val HISTORY = -3L
 /** What is folded in "All tasks" and the windows opened from it: blocks and the constants above. Out here so that it outlasts a visit to another screen. */
 private val folded = mutableStateSetOf(PAST_TASKS, HISTORY)
 
-/** When blocks were added in the current tasks. Those stay visible there until the app is opened again, though nothing in them is due. */
-private val newBlocks = mutableStateMapOf<Long, LocalDateTime>()
+/** Out here for the same reason. */
+private val taskLists = TaskLists()
 
 /** Blocks that are folded in the current tasks. */
 private val foldedToday = mutableStateSetOf<Long>()
@@ -923,7 +916,7 @@ fun HistoryScreen(close: () -> Unit) {
 }
 
 @Composable
-fun AllScreen(cross: () -> Float, go: (Screen) -> Unit) {
+fun AllScreen(cross: () -> Float, reload: () -> Unit, go: (Screen) -> Unit) {
     BackHandler { go(Screen.Current) }
     val context = LocalContext.current
     val db = Db.get(context)
@@ -988,7 +981,7 @@ fun AllScreen(cross: () -> Float, go: (Screen) -> Unit) {
         },
         floatingActionButtonPosition = if (leftHanded) FabPosition.Start else FabPosition.End,
     ) { padding ->
-        DragList(drag, padding) {
+        DragList(drag, padding, reload) {
             item(key = NO_BLOCK) {
                 Column(Modifier.fillMaxWidth().heightIn(min = 24.dp).dropTarget(drag, NO_BLOCK)) {
                     val group = threads.filter { it.blockId == null }

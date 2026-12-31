@@ -39,7 +39,7 @@ private const val SETTINGS_ON_ALL = "settingsOnAll"
 
 class MainActivity : ComponentActivity() {
     private var screen by mutableStateOf<Screen>(Screen.Current)
-    private var openedAt by mutableStateOf(LocalDateTime.now())
+    private var loadedAt by mutableStateOf(LocalDateTime.now())
     private var notificationsOn by mutableStateOf(true)
     private val askPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { refresh(this) }
 
@@ -67,8 +67,8 @@ class MainActivity : ComponentActivity() {
                 val onAll = screen == Screen.All || screen.back == Screen.All
                 val cross by animateFloatAsState(if (onAll) 1f else 0f, tween(300))
                 when (val s = screen) {
-                    Screen.Current -> CurrentScreen({ cross }, openedAt, notificationsOn, ::openNotificationSettings) { screen = it }
-                    Screen.All -> AllScreen({ cross }) { screen = it }
+                    Screen.Current -> CurrentScreen({ cross }, loadedAt, notificationsOn, ::openNotificationSettings, ::reload) { screen = it }
+                    Screen.All -> AllScreen({ cross }, ::reload) { screen = it }
                     Screen.History -> HistoryScreen { screen = s.back }
                     is Screen.Settings -> SettingsScreen { screen = s.back }
                     is Screen.EditThread -> EditThreadScreen(s.thread, s.task) { screen = s.back }
@@ -80,7 +80,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        openedAt = LocalDateTime.now()
+        loadedAt = LocalDateTime.now()
     }
 
     override fun onResume() {
@@ -93,6 +93,12 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         screen = Screen.Current
+        reload()
+    }
+
+    private fun reload() {
+        loadedAt = LocalDateTime.now()
+        refresh(this)
     }
 
     private fun openNotificationSettings() =

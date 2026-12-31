@@ -292,7 +292,8 @@ class DbTest {
         for (table in listOf("block", "thread")) db.writableDatabase.execSQL("ALTER TABLE $table DROP COLUMN deleted_at")
         dropThreadComment()
         toVersion12()
-        db.onUpgrade(db.writableDatabase, 6, 14)
+        db.writableDatabase.execSQL("ALTER TABLE block DROP COLUMN empty_since")
+        db.onUpgrade(db.writableDatabase, 6, 15)
         assertEquals(listOf("21:00", "09:00", "09:00 21:00"), db.threads().map { it.schedule.times.joinToString(" ") })
         assertEquals(listOf("5 09:00 MISSED", "5 21:00 ACTIVE"), slots(open.id))
         assertEquals(listOf("5 09:00 ACTIVE", "5 21:00 DONE"), slots(ticked.id))
@@ -327,7 +328,8 @@ class DbTest {
         db.deleteThread(add(Repeat.DAYS).id, at("2026-01-05T08:00"))
         dropThreadComment()
         toVersion12()
-        db.onUpgrade(db.writableDatabase, 8, 14)
+        db.writableDatabase.execSQL("ALTER TABLE block DROP COLUMN empty_since")
+        db.onUpgrade(db.writableDatabase, 8, 15)
         assertEquals(1, db.deletions().size)
         db.save(db.threads().single().copy(comment = "new"), at("2026-01-05T08:00"))
         assertEquals(listOf("own", "new"), db.tasksOf(t.id).map { it.comment })
@@ -340,7 +342,8 @@ class DbTest {
         db.writableDatabase.execSQL("UPDATE thread SET parts = replace(parts, ' ;', ';')") // as version 10 wrote them
         dropColumn("days")
         toVersion12()
-        db.onUpgrade(db.writableDatabase, 10, 14)
+        db.writableDatabase.execSQL("ALTER TABLE block DROP COLUMN empty_since")
+        db.onUpgrade(db.writableDatabase, 10, 15)
         assertEquals(listOf(monthly, both), db.threads())
         assertEquals(d("2026-03-31"), db.threads().first().schedule.nextAfter(d("2026-01-31")))
 
@@ -456,7 +459,8 @@ class DbTest {
         val old = add(Repeat.DAYS)
         dropParts()
         toVersion12()
-        db.onUpgrade(db.writableDatabase, 9, 14)
+        db.writableDatabase.execSQL("ALTER TABLE block DROP COLUMN empty_since")
+        db.onUpgrade(db.writableDatabase, 9, 15)
         assertEquals(old, db.threads().single())
 
         // Monday at 9 and 21, Tuesday at 21
@@ -590,10 +594,45 @@ class DbTest {
         for (t in listOf(same, otherTime, otherDays)) db.setBlock(t.id, block.id)
         val outside = add(Repeat.DAYS)
         db.writableDatabase.execSQL("ALTER TABLE thread DROP COLUMN linked")
-        db.onUpgrade(db.writableDatabase, 13, 14)
+        db.writableDatabase.execSQL("ALTER TABLE block DROP COLUMN empty_since")
+        db.onUpgrade(db.writableDatabase, 13, 15)
         assertEquals(listOf(same.id), db.threads().filter { it.linked }.map { it.id })
         assertEquals(4, db.threads().size)
         assertEquals(outside, thread(outside.id))
+    }
+
+    @Test fun blocksKnowSinceWhenTheyHaveNoDueTask() {
+        val block = addBlock("b").id
+        fun since() = db.blocks().single().emptySince
+        db.generate(at("2026-01-05T08:00"))
+        assertEquals(at("2026-01-05T08:00"), since())
+        val t = add(Repeat.DAYS)
+        db.setBlock(t.id, block)
+        db.generate(at("2026-01-05T08:30")) // not due yet
+        assertEquals(at("2026-01-05T08:00"), since())
+        db.generate(at("2026-01-05T09:00"))
+        assertNull(since())
+        db.setState(listOf(db.tasksOf(t.id).single().id), State.DONE, at("2026-01-05T10:00"))
+        db.generate(at("2026-01-05T10:00"))
+        db.generate(at("2026-01-05T10:20"))
+        assertEquals(at("2026-01-05T10:00"), since())
+        db.generate(at("2026-01-06T04:00"))
+        db.deleteThread(t.id, at("2026-01-06T04:30"))
+        db.generate(at("2026-01-06T09:00"))
+        assertEquals(at("2026-01-05T10:00"), since())
+    }
+
+    @Test fun finishedTasksKnowTheirBlockAndWhenTheirThreadWasDeleted() {
+        val block = addBlock("b").id
+        val t = add(Repeat.DAYS, times = twice)
+        db.setBlock(t.id, block)
+        db.generate(at("2026-01-05T09:00"))
+        db.setState(listOf(db.tasksOf(t.id).last().id), State.DONE, at("2026-01-05T10:00"))
+        db.generate(at("2026-01-05T21:00"))
+        fun done() = db.items(at("2026-01-05T21:00")).single { it.done }
+        assertEquals(listOf(null, block, null), listOf(done().thread, done().block?.id, done().deletedAt)) // replaced by the one at 21:00
+        db.deleteThread(t.id, at("2026-01-05T21:30"))
+        assertEquals(at("2026-01-05T21:30"), done().deletedAt)
     }
 
     @Test fun movingBlocks() {

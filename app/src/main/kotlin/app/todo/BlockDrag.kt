@@ -17,6 +17,9 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -27,6 +30,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.drawWithContent
@@ -116,8 +120,9 @@ fun Modifier.dropTarget(drag: BlockDrag, blockId: Long): Modifier {
         .background(color, MaterialTheme.shapes.medium)
 }
 
+/** Pulling it down and letting go calls [onReload]. */
 @Composable
-fun DragList(drag: BlockDrag, padding: PaddingValues, content: LazyListScope.() -> Unit) {
+fun DragList(drag: BlockDrag, padding: PaddingValues, onReload: () -> Unit, content: LazyListScope.() -> Unit) {
     val list = rememberLazyListState()
     val haptics = LocalHapticFeedback.current
     val density = LocalDensity.current
@@ -144,9 +149,15 @@ fun DragList(drag: BlockDrag, padding: PaddingValues, content: LazyListScope.() 
             )
         },
     ) {
-        LazyColumn(Modifier.fillMaxSize().imePadding(), list, padding, userScrollEnabled = drag.dragged == null) {
-            item { Spacer(Modifier.height(8.dp)) } // sets the first row off from the header
-            content()
+        val pull = rememberPullToRefreshState()
+        PullToRefreshBox(
+            isRefreshing = false, onReload, state = pull, // reloading takes no time to show
+            indicator = { PullToRefreshDefaults.Indicator(pull, false, Modifier.align(Alignment.TopCenter).padding(top = padding.calculateTopPadding())) },
+        ) {
+            LazyColumn(Modifier.fillMaxSize().imePadding(), list, padding, userScrollEnabled = drag.dragged == null) {
+                item { Spacer(Modifier.height(8.dp)) } // sets the first row off from the header
+                content()
+            }
         }
         drag.dragged?.let { item ->
             val lift = with(density) { Offset(-24.dp.toPx(), -56.dp.toPx()) }
