@@ -87,6 +87,10 @@
     <string name="language">言語</string>
     <string name="as_phone">端末と同じ</string>
     <string name="channel">残りのタスク</string>
+    <string name="task">タスク</string>
+    <string name="tomorrow">明日</string>
+    <string name="choose_time">時刻を選ぶ</string>
+    <string name="stop_snoozing">スヌーズを解除</string>
     <string name="snooze">スヌーズ</string>
     <string name="minutes">%d分</string>
     <string name="hours">%d時間</string>

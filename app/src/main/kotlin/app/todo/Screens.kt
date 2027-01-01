@@ -22,6 +22,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
@@ -78,6 +80,7 @@ import java.time.ZoneOffset
 import java.time.format.TextStyle
 import java.time.temporal.ChronoUnit
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 private const val OPTIONS_MILLIS = 5000L
 private const val ACTIONS_MILLIS = 2000L
@@ -135,10 +138,10 @@ fun CurrentScreen(cross: () -> Float, loadedAt: LocalDateTime, notificationsOn: 
     val db = Db.get(context)
     // Coming here from another screen loads as well.
     val shownAt = remember(loadedAt) { LocalDateTime.now() }
-    val items = remember(version, shownAt) { db.items(LocalDateTime.now(), recentSince(shownAt)) }
-    val lists = remember(items, shownAt) { taskLists.arrange(items, shownAt, LocalDateTime.now()) }
-    val current = lists.getValue(Place.CURRENT)
     val blocks = remember(version) { db.blocks() }
+    val items = remember(version, shownAt) { db.items(LocalDateTime.now(), recentSince(shownAt)) }
+    val lists = remember(items, blocks, shownAt) { taskLists.arrange(items, blocks.map { it.id }, shownAt, LocalDateTime.now()) }
+    val current = lists.getValue(Place.CURRENT)
     val drag = remember { BlockDrag(db) { refresh(context) } }.apply { order = blocks.map { it.id } }
     val actions = rememberActions()
     var adding by remember { mutableStateOf<Long?>(null) }
@@ -192,13 +195,19 @@ fun CurrentScreen(cross: () -> Float, loadedAt: LocalDateTime, notificationsOn: 
         GreyButton(R.drawable.ic_edit, if (tasks.any { it.comment.isNotEmpty() }) stringResource(R.string.edit_comment) else stringResource(R.string.add_comment)) { commenting = keys }
     }
 
+    /** Also takes away the options of a tick, which have the same place. */
+    fun showActions(row: Any, ids: Set<Long>) {
+        options = options.filterNot(ids::containsAll)
+        actions.show(row)
+    }
+
     /** What lies over the end of a row: options after a tick, actions after a tap. So neither changes the row's height. */
     @Composable
     fun RowEnd(optionKeys: Set<Long>?, showActions: Boolean, deleting: Boolean, modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) = Row(modifier) {
         // Keeps the buttons filled in while they fade out.
         var lastKeys by remember { mutableStateOf(emptySet<Long>()) }
         if (optionKeys != null) lastKeys = optionKeys
-        FadingButtons(optionKeys != null) { Options(lastKeys) }
+        FadingButtons(optionKeys != null, if (showActions) ExitTransition.None else SLOW_FADE) { Options(lastKeys) }
         // Options take the place of the actions, so those must not linger beside them.
         FadingButtons(showActions && !deleting, if (optionKeys != null || deleting) ExitTransition.None else SLOW_FADE, content)
     }
@@ -223,7 +232,7 @@ fun CurrentScreen(cross: () -> Float, loadedAt: LocalDateTime, notificationsOn: 
             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (leftHanded) box()
                 val start = if (leftHanded) 0.dp else if (inBlock) FOLD_WIDTH + TASK_INDENT - 8.dp else FOLD_WIDTH - 8.dp // the row has 8 dp
-                Column(Modifier.weight(1f).showsActions { actions.show(row) }.padding(start = start, top = 8.dp, bottom = 8.dp)) {
+                Column(Modifier.weight(1f).showsActions { showActions(row, setOf(item.task.id)) }.padding(start = start, top = 8.dp, bottom = 8.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.weight(1f, fill = false)) { TickText(item.task.name, item.ticked) }
                         if (!item.ticked && item.due < dayStart(shownAt)) Icon(
@@ -231,7 +240,9 @@ fun CurrentScreen(cross: () -> Float, loadedAt: LocalDateTime, notificationsOn: 
                             Modifier.padding(start = 6.dp).size(16.dp), tint = MaterialTheme.colorScheme.error,
                         )
                     }
-                    val note = listOf(if (time) "${item.task.time}" else "", item.task.comment).filter { it.isNotEmpty() }.joinToString("  ")
+                    val snoozed = item.task.snoozedUntil?.takeIf { time && !item.ticked && it > shownAt }
+                    if (snoozed != null) IconText(R.drawable.ic_snooze, stringResource(R.string.snooze), snoozed.short(dayStart(shownAt).toLocalDate()))
+                    val note = listOf(if (time && snoozed == null) "${item.task.time}" else "", item.task.comment).filter { it.isNotEmpty() }.joinToString("  ")
                     // The list of finished tasks also says how they ended.
                     if (inFinished) StateText(item.task.state, item.task.note("", items.map { it.task })) else if (note.isNotEmpty()) SmallGreyText(note)
                 }
@@ -279,14 +290,14 @@ fun CurrentScreen(cross: () -> Float, loadedAt: LocalDateTime, notificationsOn: 
                     current.filter { it.block == null }.forEach { key(it.task.id) { ItemRow(it) } }
                 }
             }
-            val shown = blocks.filter { block -> taskLists.shows(block, hasTasks = current.any { it.block?.id == block.id }) }
+            val shown = blocks.filter { it.id in taskLists.shownBlocks }
             items(shown, key = { it.id }) { block ->
                 val group = current.filter { it.block?.id == block.id }
                 val keys = group.map { it.task.id }.toSet()
                 val done = group.isNotEmpty() && group.all { it.ticked }
                 Column(Modifier.dropTarget(drag, block.id).padding(vertical = 4.dp)) {
                     BlockHeader(block, Modifier.dragRow(drag, Dragged(block.id, isBlock = true), block.name)) { deleting, delete ->
-                        BlockTitle(block, done, dim = group.isEmpty(), foldedToday) { actions.show(block.id) }
+                        BlockTitle(block, done, dim = group.isEmpty(), foldedToday) { showActions(block.id, keys) }
                         RowEnd(options.find { it.size > 1 && keys.containsAll(it) }, actions.row == block.id, deleting) {
                             // Edit is next to where a tap folds, as hitting it by mistake does no harm.
                             GreyButton(R.drawable.ic_change, stringResource(R.string.edit_block), NARROW) { go(Screen.EditBlock(block, Screen.Current)) }
@@ -478,9 +489,9 @@ private fun TrashButton(label: String, onClick: () -> Unit) = IconButton(onClick
 
 /** A text field whose [hint] is much fainter than real text and goes away once there is some. */
 @Composable
-private fun HintField(text: String, onText: (String) -> Unit, hint: String, icon: Int? = null, iconLabel: String? = null) = OutlinedTextField(
+private fun HintField(text: String, onText: (String) -> Unit, hint: String, icon: Int? = null, iconLabel: String? = null, placeholder: String = hint) = OutlinedTextField(
     text, onText, Modifier.fillMaxWidth().semantics { contentDescription = hint },
-    placeholder = { Text(hint, color = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)) },
+    placeholder = { Text(placeholder, color = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)) },
     trailingIcon = icon?.let { { Icon(painterResource(it), iconLabel, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.outline) } },
     keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences),
 )
@@ -577,6 +588,9 @@ private fun IconText(icon: Int, label: String, text: String, modifier: Modifier 
 @Composable
 private fun StateText(state: State, text: String, modifier: Modifier = Modifier) = IconText(state.icon, state.label(), text, modifier)
 
+/** The date is left out if it is [today]. */
+private fun LocalDateTime.short(today: LocalDate) = if (toLocalDate() == today) "${toLocalTime()}" else "${format(dateFormat)} ${toLocalTime()}"
+
 /** [day], the comment, and the time if [among] has another task of that name and day. */
 private fun Task.note(day: String, among: List<Task>): String {
     val several = among.any { it.id != id && it.name == name && it.date == date }
@@ -592,6 +606,8 @@ private fun Task.saveChanges(db: Db, state: State, comment: String) {
 @Composable
 private fun TaskFields(
     task: Task, hasThread: Boolean, state: State, onState: (State) -> Unit, comment: String, synced: Boolean, onComment: (String) -> Unit,
+    /** Of the thread. A task without a comment gets it. */
+    sharedComment: String = "",
 ) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         State.entries.filter { it != State.ACTIVE || hasThread || task.state == State.ACTIVE }.forEach {
@@ -606,10 +622,55 @@ private fun TaskFields(
     }
     HintField(
         comment, onComment, stringResource(R.string.comment),
-        R.drawable.ic_link.takeIf { synced && comment.isNotEmpty() }, stringResource(R.string.comment_synced),
+        R.drawable.ic_link.takeIf { if (comment.isBlank()) sharedComment.isNotEmpty() else synced }, stringResource(R.string.comment_synced),
+        placeholder = sharedComment.ifEmpty { stringResource(R.string.comment) },
     )
     IconText(R.drawable.ic_add, stringResource(R.string.created), task.createdAt.format(momentFormat))
     task.finalAt?.let { IconText(R.drawable.ic_history, stringResource(R.string.ended), it.format(momentFormat)) }
+}
+
+/** Hides a task until it is due again at [until], which null ends. */
+@Composable
+private fun SnoozeRow(task: Task, until: LocalDateTime?, onSnooze: (LocalDateTime?) -> Unit) = IconRow(R.drawable.ic_snooze, null) {
+    val now = LocalDateTime.now()
+    var choosing by remember { mutableStateOf(false) }
+    var pickingDate by remember { mutableStateOf(false) }
+    var pickingTimeOn by remember { mutableStateOf<LocalDate?>(null) }
+    Box {
+        Row(
+            Modifier.clip(MaterialTheme.shapes.small).clickable { choosing = true }.padding(horizontal = 8.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(listOfNotNull(stringResource(R.string.snooze), until?.short(now.toLocalDate())).joinToString("  "))
+            Icon(painterResource(R.drawable.ic_dropdown), null, tint = MaterialTheme.colorScheme.outline)
+        }
+        DropdownMenu(choosing, { choosing = false }) {
+            val (hour, tomorrow, saturday) = remember(choosing) { task.snoozes(LocalDateTime.now()) }
+            val names = mapOf(
+                hour to stringResource(R.string.hours, 1), saturday to saturday.short(now.toLocalDate()),
+                tomorrow to "${stringResource(R.string.tomorrow)} ${tomorrow.toLocalTime()}",
+            )
+            for (moment in listOf(hour, tomorrow, saturday).distinct()) DropdownMenuItem({ Text(names.getValue(moment)) }, {
+                onSnooze(moment)
+                choosing = false
+            })
+            DropdownMenuItem({ Text(stringResource(R.string.choose_time)) }, {
+                choosing = false
+                pickingDate = true
+            })
+        }
+    }
+    if (until != null) GreyButton(R.drawable.ic_undo, stringResource(R.string.stop_snoozing)) { onSnooze(null) }
+    if (pickingDate) DateDialog((until ?: now).toLocalDate(), { pickingDate = false }) {
+        pickingDate = false
+        pickingTimeOn = it
+    }
+    pickingTimeOn?.let { date ->
+        TimeDialog((until ?: now.plusHours(1)).toLocalTime(), { pickingTimeOn = null }) {
+            onSnooze(date.atTime(it).takeIf { moment -> moment > LocalDateTime.now() })
+            pickingTimeOn = null
+        }
+    }
 }
 
 /** The task-only window. Leaving it saves. */
@@ -1040,7 +1101,7 @@ fun AllScreen(cross: () -> Float, reload: () -> Unit, go: (Screen) -> Unit) {
 
 /** A grey icon with what it stands for next to it. */
 @Composable
-private fun IconRow(icon: Int, label: String, content: @Composable () -> Unit) =
+private fun IconRow(icon: Int, label: String?, content: @Composable () -> Unit) =
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(painterResource(icon), label, tint = MaterialTheme.colorScheme.outline)
         Spacer(Modifier.width(8.dp))
@@ -1089,7 +1150,7 @@ private fun Times(
         } else TimeAndCommentDialog(initial, comments[old] ?: sharedComment, old !in comments, onClose, onDelete) { time, comment ->
             save(time)
             val others = comments - listOfNotNull(old).toSet()
-            onComments(if (comment == sharedComment) others else others + (time to comment))
+            onComments(if (comment == sharedComment || comment.isEmpty()) others else others + (time to comment))
             onClose()
         }
     }
@@ -1368,7 +1429,7 @@ private fun DayDialog(thread: TaskThread, date: LocalDate, initial: List<Task>, 
     editing?.let { task ->
         val shown = task.commentIn(thread)
         TimeAndCommentDialog(task.time, shown, task.commentSynced, { editing = null }) { time, comment ->
-            val synced = task.commentSynced && comment == shown
+            val synced = task.commentSynced && comment == shown || comment.isEmpty()
             val changed = task.copy(time = time, comment = if (synced) task.comment else comment, commentSynced = synced)
             // Two at the same time become one, which keeps a comment.
             val others = tasks.filter { it !== task }
@@ -1482,12 +1543,17 @@ private fun saveOnLeave(save: () -> Unit): () -> Unit {
     return once
 }
 
-/** A window with a name to edit, back (a checkmark if [isNew]) and trash at the top, and [content] below. Leaving it saves. */
+/**
+ * A window with a name to edit, back (a checkmark if [isNew]) and trash at the top, and [content] below. Leaving it saves.
+ * With a [taskPage], which the [title] is for, the two are next to each other to swipe between.
+ */
 @Composable
 private fun EditWindow(
     name: String, onName: (String) -> Unit, onSave: () -> Unit,
-    onDelete: () -> Unit, close: () -> Unit, isNew: Boolean = false, title: String = "", content: @Composable ColumnScope.() -> Unit,
+    onDelete: () -> Unit, close: () -> Unit, isNew: Boolean = false, title: String = "",
+    taskPage: (@Composable ColumnScope.() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit,
 ) {
+    val pages = rememberPagerState { 2 }
     var deleted by remember { mutableStateOf(false) }
     val save = saveOnLeave { if (!deleted) onSave() }
     val back = {
@@ -1498,7 +1564,7 @@ private fun EditWindow(
     Scaffold(
         topBar = {
             Header(
-                { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                { Text(if (pages.currentPage == 0) title else stringResource(R.string.schedule), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigationIcon = {
                     if (isNew) SaveButton(back) else IconButton(back) { Icon(painterResource(R.drawable.ic_back), stringResource(R.string.back)) }
                 },
@@ -1512,12 +1578,29 @@ private fun EditWindow(
             )
         },
     ) { padding ->
-        Column(
+        if (taskPage == null) Column(
             Modifier.padding(padding).imePadding().verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             HintField(name, onName, stringResource(R.string.name))
             content()
+        } else Column(Modifier.padding(padding).imePadding()) {
+            val scope = rememberCoroutineScope()
+            PrimaryTabRow(pages.currentPage, containerColor = MaterialTheme.colorScheme.surfaceContainer) {
+                listOf(R.drawable.ic_check to R.string.task, R.drawable.ic_repeat to R.string.schedule).forEachIndexed { page, (icon, label) ->
+                    Tab(
+                        pages.currentPage == page, { scope.launch { pages.animateScrollToPage(page) } },
+                        icon = { Icon(painterResource(icon), stringResource(label)) }, unselectedContentColor = MaterialTheme.colorScheme.outline,
+                    )
+                }
+            }
+            Box(Modifier.padding(start = 16.dp, top = 16.dp, end = 16.dp)) { HintField(name, onName, stringResource(R.string.name)) }
+            HorizontalPager(pages, Modifier.weight(1f), verticalAlignment = Alignment.Top) { page ->
+                Column(
+                    Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) { if (page == 0) taskPage() else content() }
+            }
         }
     }
 }
@@ -1640,7 +1723,7 @@ fun EditBlockScreen(original: Block, close: () -> Unit) {
     ) { ScheduleFields(draft) }
 }
 
-/** The schedule window of a thread, which may be a new one; with [task] it also edits that task. */
+/** The schedule window of a thread, which may be a new one; with [task] it also has a page for that task. */
 @Composable
 fun EditThreadScreen(original: TaskThread, task: Task?, close: () -> Unit) {
     val context = LocalContext.current
@@ -1658,6 +1741,8 @@ fun EditThreadScreen(original: TaskThread, task: Task?, close: () -> Unit) {
     var state by remember { mutableStateOf(task?.state ?: State.ACTIVE) }
     var comment by remember { mutableStateOf(task?.comment.orEmpty()) }
     var synced by remember { mutableStateOf(task?.commentSynced == true) }
+    val snoozedBefore = remember { task?.snoozedUntil?.takeIf { it > LocalDateTime.now() } }
+    var snoozedUntil by remember { mutableStateOf(snoozedBefore) }
     var threadComment by remember { mutableStateOf(original.comment) }
     var viewing by remember { mutableStateOf<Task?>(null) }
     /** Exceptions that were changed here, with null for a day that is back to the schedule. */
@@ -1669,11 +1754,12 @@ fun EditThreadScreen(original: TaskThread, task: Task?, close: () -> Unit) {
         name, { name = it },
         onSave = {
             task?.saveChanges(db, state, if (synced) task.comment else comment) // a synced one follows when the thread is saved
+            if (task != null && snoozedUntil != snoozedBefore) db.snooze(task.id, snoozedUntil)
             val edited = original.copy(name = name.trim().ifEmpty { original.name }, schedule = draft.result, comment = threadComment.trim(), linked = draft.result == linkedTo)
                 .copy(exceptions = db.threads().find { it.id == original.id }?.exceptions.orEmpty().changed().mapValues { (_, tasks) ->
                     // The comment of this task may have been changed above.
                     if (task == null || synced || comment.trim() == task.comment) tasks
-                    else tasks.map { if (it.id == task.id) it.copy(comment = comment.trim(), commentSynced = false) else it }
+                    else tasks.map { if (it.id == task.id) it.copy(comment = comment.trim(), commentSynced = comment.isBlank()) else it }
                 })
             db.saveEdited(original, edited, LocalDateTime.now())
             refresh(context)
@@ -1696,16 +1782,17 @@ fun EditThreadScreen(original: TaskThread, task: Task?, close: () -> Unit) {
         },
         close, isNew = original.id == 0L,
         title = task?.let { stringResource(R.string.task_at, "${it.date.format(dateFormat)} ${it.time}") }.orEmpty(),
+        taskPage = task?.let {
+            {
+                TaskFields(task, hasThread = true, state, { state = it }, comment, synced, {
+                    comment = it
+                    synced = false
+                }, sharedComment = if (draft.schedule.repeat == Repeat.ONCE) "" else threadComment.trim())
+                if (state == State.ACTIVE) SnoozeRow(task, snoozedUntil) { snoozedUntil = it }
+            }
+        },
     ) {
-        if (task != null) {
-            TaskFields(task, hasThread = true, state, { state = it }, comment, synced, {
-                comment = it
-                synced = false
-            })
-            HorizontalDivider(Modifier.padding(top = 8.dp))
-            Text(stringResource(R.string.schedule), Modifier.padding(vertical = 8.dp).semantics { heading() }, style = MaterialTheme.typography.titleLarge)
-        }
-        // The only task of a one-time thread has its own comment above.
+        // The only task of a one-time thread has its own comment on the other page.
         val once = draft.schedule.repeat == Repeat.ONCE
         if (task == null || !once) HintField(
             threadComment,

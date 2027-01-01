@@ -87,6 +87,10 @@
     <string name="language">Язык</string>
     <string name="as_phone">Как на телефоне</string>
     <string name="channel">Оставшиеся задачи</string>
+    <string name="task">Задача</string>
+    <string name="tomorrow">Завтра</string>
+    <string name="choose_time">Выбрать время</string>
+    <string name="stop_snoozing">Не откладывать</string>
     <string name="snooze">Отложить</string>
     <string name="minutes">%d мин</string>
     <string name="hours">%d ч</string>

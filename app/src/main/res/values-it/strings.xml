@@ -87,6 +87,10 @@
     <string name="language">Lingua</string>
     <string name="as_phone">Come il telefono</string>
     <string name="channel">Attività rimaste</string>
+    <string name="task">Attività</string>
+    <string name="tomorrow">Domani</string>
+    <string name="choose_time">Scegli l\'ora</string>
+    <string name="stop_snoozing">Annulla il rinvio</string>
     <string name="snooze">Posticipa</string>
     <string name="minutes">%d min</string>
     <string name="hours">%d h</string>

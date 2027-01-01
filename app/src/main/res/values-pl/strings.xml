@@ -87,6 +87,10 @@
     <string name="language">Język</string>
     <string name="as_phone">Jak w telefonie</string>
     <string name="channel">Pozostałe zadania</string>
+    <string name="task">Zadanie</string>
+    <string name="tomorrow">Jutro</string>
+    <string name="choose_time">Wybierz czas</string>
+    <string name="stop_snoozing">Anuluj odłożenie</string>
     <string name="snooze">Odłóż</string>
     <string name="minutes">%d min</string>
     <string name="hours">%d godz.</string>

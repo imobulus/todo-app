@@ -87,6 +87,10 @@
     <string name="language">Sprache</string>
     <string name="as_phone">Wie das Telefon</string>
     <string name="channel">Offene Aufgaben</string>
+    <string name="task">Aufgabe</string>
+    <string name="tomorrow">Morgen</string>
+    <string name="choose_time">Zeit wählen</string>
+    <string name="stop_snoozing">Nicht mehr verschieben</string>
     <string name="snooze">Später erinnern</string>
     <string name="minutes">%d Min.</string>
     <string name="hours">%d Std.</string>

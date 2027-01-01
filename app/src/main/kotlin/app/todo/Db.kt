@@ -25,6 +25,8 @@ data class Task(
     val finalAt: LocalDateTime?,
     /** Whether [comment] is that of the thread and follows it, which ends when the task gets its own. */
     val commentSynced: Boolean,
+    /** Until then it is not due, though the next one of its thread can still replace it. */
+    val snoozedUntil: LocalDateTime? = null,
 )
 
 /** A task with the thread it still belongs to: while active or on the day it was finished, and not once the next one is due. */
@@ -35,7 +37,7 @@ data class Item(
     /** When its thread was deleted, if it was. */
     val deletedAt: LocalDateTime? = null,
 ) {
-    val due: LocalDateTime get() = task.date.atTime(task.time)
+    val due: LocalDateTime get() = task.date.atTime(task.time).let { maxOf(it, task.snoozedUntil ?: it) }
     val done get() = task.state != State.ACTIVE
 
     /** Unlike [done] not when it was missed, as it can still be ticked while it is listed. */
@@ -58,13 +60,13 @@ private const val NEWEST_DATE = "(SELECT date FROM task n WHERE n.thread_id = ta
 /** Whether a task is on a day that is an exception. */
 private const val EXCEPTION = "EXISTS (SELECT 1 FROM exception_day e WHERE e.thread_id = task.thread_id AND e.date = task.date)"
 
-private const val TASK_COLUMNS = "id, name, date, time, state, comment, created_at, final_at, comment_synced"
+private const val TASK_COLUMNS = "id, name, date, time, state, comment, created_at, final_at, comment_synced, snoozed_until"
 
 /** A deleted block or thread, as the history shows it. */
 data class Deletion(val id: Long, val name: String, val isBlock: Boolean, val at: LocalDateTime)
 
 // shortcut: queries run on the main thread, move them off it if the list ever reaches many thousands of tasks
-class Db(context: Context, name: String?) : SQLiteOpenHelper(context, name, null, 15) {
+class Db(context: Context, name: String?) : SQLiteOpenHelper(context, name, null, 16) {
     companion object {
         private var instance: Db? = null
         fun get(context: Context) = instance ?: Db(context.applicationContext, "todo.db").also { instance = it }
@@ -91,10 +93,10 @@ class Db(context: Context, name: String?) : SQLiteOpenHelper(context, name, null
         addExceptions(db)
         addFinalAt(db)
         addLinked(db)
-        addEmptySince(db)
+        addSnoozedUntil(db)
     }
 
-    private fun addEmptySince(db: SQLiteDatabase) = db.execSQL("ALTER TABLE block ADD COLUMN empty_since TEXT")
+    private fun addSnoozedUntil(db: SQLiteDatabase) = db.execSQL("ALTER TABLE task ADD COLUMN snoozed_until TEXT")
 
     /** The days on which the tasks of a thread are not those of its schedule but the ones that the task table has. */
     private fun addExceptions(db: SQLiteDatabase) = db.execSQL(
@@ -235,10 +237,8 @@ class Db(context: Context, name: String?) : SQLiteOpenHelper(context, name, null
             addLinked(db)
             linkMatching(db)
         }
-        if (oldVersion < 15) {
-            addEmptySince(db)
-            db.execSQL("UPDATE block SET empty_since = '2000-01-01T00:00'") // not known, but long ago for those that have no task now
-        }
+        // Databases of version 15 also have a column block.empty_since, which is no longer used.
+        if (oldVersion < 16) addSnoozedUntil(db)
     }
 
     private fun <T> query(sql: String, vararg args: Any, read: (Cursor) -> T): List<T> =
@@ -246,8 +246,8 @@ class Db(context: Context, name: String?) : SQLiteOpenHelper(context, name, null
 
     private fun exists(sql: String, vararg args: Any) = query(sql, *args) { true }.isNotEmpty()
 
-    fun blocks() = query("SELECT id, name, time, start, repeat, every, parts, days, empty_since FROM block WHERE deleted_at IS NULL ORDER BY position, id") {
-        Block(it.getLong(0), it.getString(1), readSchedule(it, 2), it.getString(8)?.let(LocalDateTime::parse))
+    fun blocks() = query("SELECT id, name, time, start, repeat, every, parts, days FROM block WHERE deleted_at IS NULL ORDER BY position, id") {
+        Block(it.getLong(0), it.getString(1), readSchedule(it, 2))
     }
 
     private fun readSchedule(c: Cursor, i: Int): Schedule {
@@ -269,7 +269,7 @@ class Db(context: Context, name: String?) : SQLiteOpenHelper(context, name, null
     fun threads(): List<TaskThread> {
         val tasks = query(
             "SELECT $TASK_COLUMNS, thread_id FROM task WHERE (thread_id, date) IN (SELECT thread_id, date FROM exception_day) ORDER BY date, time, id",
-        ) { it.getLong(9) to readTask(it) }.groupBy({ it.first }, { it.second })
+        ) { it.getLong(10) to readTask(it) }.groupBy({ it.first }, { it.second })
         val exceptions = query("SELECT thread_id, date FROM exception_day ORDER BY date") { it.getLong(0) to LocalDate.parse(it.getString(1)) }
             .groupBy({ it.first }, { it.second })
         return threadsWithoutExceptions().map { thread ->
@@ -286,7 +286,7 @@ class Db(context: Context, name: String?) : SQLiteOpenHelper(context, name, null
 
     private fun readTask(c: Cursor) = Task(
         c.getLong(0), c.getString(1), LocalDate.parse(c.getString(2)), LocalTime.parse(c.getString(3)), State.valueOf(c.getString(4)),
-        c.getString(5), LocalDateTime.parse(c.getString(6)), c.getString(7)?.let(LocalDateTime::parse), c.getInt(8) == 1,
+        c.getString(5), LocalDateTime.parse(c.getString(6)), c.getString(7)?.let(LocalDateTime::parse), c.getInt(8) == 1, c.getString(9)?.let(LocalDateTime::parse),
     )
 
     /** Every task a thread has generated, newest first. */
@@ -297,7 +297,7 @@ class Db(context: Context, name: String?) : SQLiteOpenHelper(context, name, null
     fun finishedByThread(today: LocalDate = LocalDate.now()): Map<Long, Task> = query(
         "SELECT $TASK_COLUMNS, thread_id, max($APPEARED) FROM task WHERE thread_id IS NOT NULL AND date <= ? " +
             "GROUP BY thread_id HAVING sum(state = 'ACTIVE') = 0", today,
-    ) { it.getLong(9) to readTask(it) }.toMap()
+    ) { it.getLong(10) to readTask(it) }.toMap()
 
     /** Finished and missed tasks, latest first. */
     fun history(since: LocalDateTime? = null) = query(
@@ -315,9 +315,9 @@ class Db(context: Context, name: String?) : SQLiteOpenHelper(context, name, null
             now, since,
         ) {
             val task = readTask(it)
-            val replaced = it.getInt(10) == 1
-            val thread = if (it.isNull(9)) null else threads[it.getLong(9)]
-            Item(task, thread.takeIf { !replaced }, blocks[thread?.blockId], it.getString(11)?.let(LocalDateTime::parse))
+            val replaced = it.getInt(11) == 1
+            val thread = if (it.isNull(10)) null else threads[it.getLong(10)]
+            Item(task, thread.takeIf { !replaced }, blocks[thread?.blockId], it.getString(12)?.let(LocalDateTime::parse))
         }.filter { it.done || it.thread == null || it.thread.current(now).let { day -> day != null && it.task.date <= day } }
     }
 
@@ -346,9 +346,6 @@ class Db(context: Context, name: String?) : SQLiteOpenHelper(context, name, null
             }
         }
         execSQL("UPDATE task SET state = 'MISSED', final_at = ? WHERE state = 'ACTIVE' AND NOT $DELETED AND $REPLACED", arrayOf<Any>("$now", "$now"))
-        val hasTask = "EXISTS (SELECT 1 FROM task JOIN thread ON thread.id = thread_id WHERE block_id = block.id AND thread.deleted_at IS NULL " +
-            "AND state = 'ACTIVE' AND date || 'T' || task.time <= ?1)"
-        execSQL("UPDATE block SET empty_since = CASE WHEN $hasTask THEN NULL ELSE ifnull(empty_since, ?1) END WHERE deleted_at IS NULL", arrayOf<Any>("$now"))
     }
 
     /** Without a [comment] of its own it has that of the thread. */
@@ -363,15 +360,21 @@ class Db(context: Context, name: String?) : SQLiteOpenHelper(context, name, null
         )
     }
 
-    /** A comment that is different no longer follows the thread's. */
+    /** A comment that is different no longer follows the thread's. An empty one does again. */
     fun setComment(ids: Collection<Long>, comment: String) = transaction {
-        for (id in ids) execSQL("UPDATE task SET comment = ?, comment_synced = 0 WHERE id = ? AND comment <> ?", arrayOf<Any>(comment, id, comment))
+        for (id in ids) if (comment.isEmpty()) followComment(id) else
+            execSQL("UPDATE task SET comment = ?, comment_synced = 0 WHERE id = ? AND comment <> ?", arrayOf<Any>(comment, id, comment))
+    }
+
+    /** With null it is due at its own time again. Call [generate] afterwards. */
+    fun snooze(id: Long, until: LocalDateTime?) {
+        put("task", id, ContentValues().apply { put("snoozed_until", until?.toString()) })
     }
 
     /** Gives a task the comment of its thread, which it follows from now on. */
     fun followComment(id: Long) = transaction {
         execSQL(
-            "UPDATE task SET comment = (SELECT comment FROM thread WHERE id = thread_id), comment_synced = 1 WHERE id = ? AND thread_id IS NOT NULL",
+            "UPDATE task SET comment = ifnull((SELECT comment FROM thread WHERE id = thread_id), ''), comment_synced = 1 WHERE id = ?",
             arrayOf<Any>(id),
         )
     }
@@ -429,7 +432,7 @@ class Db(context: Context, name: String?) : SQLiteOpenHelper(context, name, null
                 arrayOf<Any>(thread.id, "$date"),
             )
             for (task in tasks) if (task.id == 0L) addTask(thread, date, task.time, task.comment.takeIf { !task.commentSynced }, now) else execSQL(
-                "UPDATE task SET time = ?, comment = ?, comment_synced = ? WHERE id = ? AND state = 'ACTIVE'",
+                "UPDATE task SET snoozed_until = CASE time WHEN ?1 THEN snoozed_until END, time = ?1, comment = ?2, comment_synced = ?3 WHERE id = ?4 AND state = 'ACTIVE'",
                 arrayOf<Any>("${task.time}", if (task.commentSynced) thread.comment else task.comment, if (task.commentSynced) 1 else 0, task.id),
             )
         }
@@ -488,7 +491,7 @@ class Db(context: Context, name: String?) : SQLiteOpenHelper(context, name, null
             val before = if (moves) oldTimes else oldThread?.timesOn(date).orEmpty()
             val after = thread.schedule.timesOn(date)
             for ((from, to) in (before - after.toSet()).zip(after - before.toSet())) execSQL(
-                "UPDATE task SET time = ? WHERE thread_id = ? AND time = ? AND date = ?", arrayOf<Any>("$to", id, "$from", "$date"),
+                "UPDATE task SET time = ?, snoozed_until = NULL WHERE thread_id = ? AND time = ? AND date = ?", arrayOf<Any>("$to", id, "$from", "$date"),
             )
         }
         // An active task on a day or time the new schedule leaves out is withdrawn, or kept as skipped if it has a comment of its own.

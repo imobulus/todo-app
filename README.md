@@ -8,7 +8,7 @@ Android to-do list with blocks, repeating tasks and one sticky notification. Eve
 - A **task** is one thing to do from one time on: active, done, skipped or missed, with a comment. Finished tasks are the history.
 - A day's tasks are generated at 04:00, or at the first time if that is earlier. An active task becomes missed when the next one of its thread becomes due.
 - A task belongs to its thread while it is active and on the day it is finished, but no longer than until the next one is due. After that it cannot become active again.
-- A thread can have a comment. Its new tasks start with it, and active and today's tasks follow when it changes, except those that were given their own.
+- A thread can have a comment. Its new tasks start with it, and active and today's tasks follow when it changes, except those that were given their own. Emptying that one brings back the comment of the thread.
 - A thread can have exceptions: days with their own tasks, or none, in place of those of the schedule. These tasks exist in advance, so they can have a comment before their day, and are listed from when it begins. "Several dates" has no exceptions, but with flexible timing each time can have a comment, which makes its tasks exist in advance too.
 - Deleting a thread or block only marks it as deleted. The history shows what has the mark; restoring clears it.
 - One-time tasks have a thread too. It is removed the day after the task is finished.
@@ -19,7 +19,8 @@ Android to-do list with blocks, repeating tasks and one sticky notification. Eve
 - The main list shows those same tasks. Below it, the flag opens what was completed today (days run from 04:00) and the clock opens today's upcoming tasks.
 - A red clock marks tasks that were due before today.
 - The lists of the main screen are made when it loads: when the app is opened, the notification is tapped, the list is pulled down or you come back from another screen. Until then only what you add, move or delete changes them. Tasks that are ticked, become due or are missed stay in their list.
-- A block stays for 30 minutes after it last had a due task, or was created. It goes at a load too.
+- A block without current tasks is gone at the next load. Until then it stays, and so does one that was just added.
+- Tapping "edit" on a task opens two pages to swipe between: the task and its schedule. There the task can be snoozed: it goes to the upcoming ones and becomes due again at the chosen time like a new one. If the next task of its thread becomes due before that, it is missed as usual.
 - New tasks in a block are linked to its schedule and follow it when it changes. Changing a task's own schedule, or moving it to another block, ends that; "Same schedule as the block" in its window links it again. "All tasks" shows the schedule of a task only if it is not linked, and then only what differs. The comment of a task is below that.
 - Tap a task or block for its actions; in "All tasks", tap the right quarter of a task for them, and the rest to open it. Hold a task and drag it onto a block, or above all blocks for none (its schedule stays). Hold a block's name to rearrange blocks.
 

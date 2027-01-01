@@ -13,7 +13,7 @@ class TaskListsTest {
         Item(Task(id, "", LocalDate.parse("2026-01-05"), LocalTime.of(hour, 0), state, "", ten, finalAt, true), null, null, deletedAt)
     private fun done(id: Long, hour: Int, finalAt: LocalDateTime, deletedAt: LocalDateTime? = null) = item(id, hour, State.DONE, finalAt, deletedAt)
     private fun arrange(loadedAt: LocalDateTime, now: LocalDateTime, vararg items: Item) =
-        lists.arrange(items.toList(), loadedAt, now).values.map { list -> list.map { it.task.id } }
+        lists.arrange(items.toList(), emptyList(), loadedAt, now).values.map { list -> list.map { it.task.id } }
 
     @Test fun ticksMoveNothingUntilTheNextLoad() {
         val (a, b) = listOf(ten.minusHours(2), ten.minusHours(1))
@@ -40,21 +40,14 @@ class TaskListsTest {
         assertEquals(listOf(listOf(2L), listOf(4L), listOf(3L)), arrange(eleven.plusMinutes(1), eleven, items[0], items[1], deleted, items[3]))
     }
 
-    @Test fun blocksStayForHalfAnHour() {
-        fun block(id: Long, emptySince: LocalDateTime?) = Block(id, "", onceAt(ten), emptySince)
-        fun load(at: LocalDateTime) = lists.arrange(emptyList(), at, at)
-        load(ten)
-        assertEquals(true, lists.shows(block(1, ten.minusMinutes(30)), false))
-        assertEquals(false, lists.shows(block(2, ten.minusMinutes(31)), false))
-        assertEquals(true, lists.shows(block(3, null), true))
-        // Its task is done; and one gets a due task by unticking a finished one, which stays where it is.
-        assertEquals(true, lists.shows(block(3, ten.plusMinutes(1)), false))
-        assertEquals(false, lists.shows(block(2, null), false))
-        assertEquals(true, lists.shows(block(4, ten.plusMinutes(1)), false)) // new
-        load(ten.plusMinutes(31))
-        assertEquals(false, lists.shows(block(1, ten.minusMinutes(30)), false))
-        assertEquals(true, lists.shows(block(3, ten.plusMinutes(1)), false))
-        load(ten.plusMinutes(32))
-        assertEquals(false, lists.shows(block(3, ten.plusMinutes(1)), false))
+    @Test fun emptiedAndNewBlocksStayUntilTheNextLoad() {
+        fun block(id: Long) = Block(id, "", onceAt(ten))
+        fun shown(loadedAt: LocalDateTime, vararg blocks: Long, item: Item? = null): Set<Long> {
+            lists.arrange(listOfNotNull(item), blocks.toList(), loadedAt, ten)
+            return lists.shownBlocks
+        }
+        assertEquals(setOf(1L), shown(ten, 1, 2, item = item(1, 8).copy(block = block(1))))
+        assertEquals(setOf(1L, 3L), shown(ten, 1, 2, 3)) // the task was deleted and 3 was added
+        assertEquals(emptySet<Long>(), shown(ten.plusMinutes(1), 1, 2, 3))
     }
 }

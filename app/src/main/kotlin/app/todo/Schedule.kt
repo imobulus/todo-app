@@ -1,11 +1,13 @@
 package app.todo
 
+import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.MonthDay
 import java.time.YearMonth
 import java.time.temporal.ChronoUnit
+import java.time.temporal.TemporalAdjusters
 
 enum class Repeat { ONCE, DATES, DAYS, WEEKDAYS, MONTHDAYS, MONTHS, YEARDAYS }
 
@@ -47,11 +49,7 @@ fun onDates(dates: Map<LocalDate, List<LocalTime>>): Schedule {
 }
 
 /** Groups threads. Its schedule is the one that new threads in it start with. */
-data class Block(
-    val id: Long = 0, val name: String, val schedule: Schedule,
-    /** When it last had a due task, or was created. Null while it has one. */
-    val emptySince: LocalDateTime? = null,
-)
+data class Block(val id: Long = 0, val name: String, val schedule: Schedule)
 
 /** Generates [Task]s on its schedule, which start with its [comment]. A one-time task has a thread too, with [Repeat.ONCE]. */
 data class TaskThread(
@@ -131,6 +129,12 @@ val DAY_START: LocalTime = LocalTime.of(4, 0)
 /** When the day that [now] belongs to began. */
 fun dayStart(now: LocalDateTime): LocalDateTime =
     now.toLocalDate().atTime(DAY_START).let { if (it <= now) it else it.minusDays(1) }
+
+/** What a task can be snoozed until: an hour from [now], and its time of day tomorrow and on the next Saturday after today. */
+fun Task.snoozes(now: LocalDateTime): List<LocalDateTime> {
+    val tomorrow = dayStart(now).toLocalDate().plusDays(1).atTime(time).let { if (it > now) it else it.plusDays(1) }
+    return listOf(now.plusHours(1).truncatedTo(ChronoUnit.MINUTES), tomorrow, tomorrow.with(TemporalAdjusters.nextOrSame(DayOfWeek.SATURDAY)))
+}
 
 /** From when on finished tasks and deletions count as recent: today and the hour before, so that a late tick does not vanish at once. */
 fun recentSince(now: LocalDateTime): LocalDateTime = dayStart(now).minusHours(1)

@@ -87,6 +87,10 @@
     <string name="language">Language</string>
     <string name="as_phone">Same as phone</string>
     <string name="channel">Tasks left</string>
+    <string name="task">Task</string>
+    <string name="tomorrow">Tomorrow</string>
+    <string name="choose_time">Choose time</string>
+    <string name="stop_snoozing">Stop snoozing</string>
     <string name="snooze">Snooze</string>
     <string name="minutes">%dmin</string>
     <string name="hours">%dh</string>

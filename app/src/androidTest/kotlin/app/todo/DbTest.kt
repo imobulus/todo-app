@@ -292,8 +292,7 @@ class DbTest {
         for (table in listOf("block", "thread")) db.writableDatabase.execSQL("ALTER TABLE $table DROP COLUMN deleted_at")
         dropThreadComment()
         toVersion12()
-        db.writableDatabase.execSQL("ALTER TABLE block DROP COLUMN empty_since")
-        db.onUpgrade(db.writableDatabase, 6, 15)
+        db.onUpgrade(db.writableDatabase, 6, 16)
         assertEquals(listOf("21:00", "09:00", "09:00 21:00"), db.threads().map { it.schedule.times.joinToString(" ") })
         assertEquals(listOf("5 09:00 MISSED", "5 21:00 ACTIVE"), slots(open.id))
         assertEquals(listOf("5 09:00 ACTIVE", "5 21:00 DONE"), slots(ticked.id))
@@ -328,8 +327,7 @@ class DbTest {
         db.deleteThread(add(Repeat.DAYS).id, at("2026-01-05T08:00"))
         dropThreadComment()
         toVersion12()
-        db.writableDatabase.execSQL("ALTER TABLE block DROP COLUMN empty_since")
-        db.onUpgrade(db.writableDatabase, 8, 15)
+        db.onUpgrade(db.writableDatabase, 8, 16)
         assertEquals(1, db.deletions().size)
         db.save(db.threads().single().copy(comment = "new"), at("2026-01-05T08:00"))
         assertEquals(listOf("own", "new"), db.tasksOf(t.id).map { it.comment })
@@ -342,8 +340,7 @@ class DbTest {
         db.writableDatabase.execSQL("UPDATE thread SET parts = replace(parts, ' ;', ';')") // as version 10 wrote them
         dropColumn("days")
         toVersion12()
-        db.writableDatabase.execSQL("ALTER TABLE block DROP COLUMN empty_since")
-        db.onUpgrade(db.writableDatabase, 10, 15)
+        db.onUpgrade(db.writableDatabase, 10, 16)
         assertEquals(listOf(monthly, both), db.threads())
         assertEquals(d("2026-03-31"), db.threads().first().schedule.nextAfter(d("2026-01-31")))
 
@@ -459,8 +456,7 @@ class DbTest {
         val old = add(Repeat.DAYS)
         dropParts()
         toVersion12()
-        db.writableDatabase.execSQL("ALTER TABLE block DROP COLUMN empty_since")
-        db.onUpgrade(db.writableDatabase, 9, 15)
+        db.onUpgrade(db.writableDatabase, 9, 16)
         assertEquals(old, db.threads().single())
 
         // Monday at 9 and 21, Tuesday at 21
@@ -594,32 +590,71 @@ class DbTest {
         for (t in listOf(same, otherTime, otherDays)) db.setBlock(t.id, block.id)
         val outside = add(Repeat.DAYS)
         db.writableDatabase.execSQL("ALTER TABLE thread DROP COLUMN linked")
-        db.writableDatabase.execSQL("ALTER TABLE block DROP COLUMN empty_since")
-        db.onUpgrade(db.writableDatabase, 13, 15)
+        db.writableDatabase.execSQL("ALTER TABLE task DROP COLUMN snoozed_until")
+        db.onUpgrade(db.writableDatabase, 13, 16)
         assertEquals(listOf(same.id), db.threads().filter { it.linked }.map { it.id })
         assertEquals(4, db.threads().size)
         assertEquals(outside, thread(outside.id))
     }
 
-    @Test fun blocksKnowSinceWhenTheyHaveNoDueTask() {
-        val block = addBlock("b").id
-        fun since() = db.blocks().single().emptySince
-        db.generate(at("2026-01-05T08:00"))
-        assertEquals(at("2026-01-05T08:00"), since())
+    @Test fun snoozedTaskIsDueLaterOrMissed() {
         val t = add(Repeat.DAYS)
-        db.setBlock(t.id, block)
-        db.generate(at("2026-01-05T08:30")) // not due yet
-        assertEquals(at("2026-01-05T08:00"), since())
-        db.generate(at("2026-01-05T09:00"))
-        assertNull(since())
-        db.setState(listOf(db.tasksOf(t.id).single().id), State.DONE, at("2026-01-05T10:00"))
-        db.generate(at("2026-01-05T10:00"))
-        db.generate(at("2026-01-05T10:20"))
-        assertEquals(at("2026-01-05T10:00"), since())
-        db.generate(at("2026-01-06T04:00"))
-        db.deleteThread(t.id, at("2026-01-06T04:30"))
-        db.generate(at("2026-01-06T09:00"))
-        assertEquals(at("2026-01-05T10:00"), since())
+        val now = at("2026-01-05T10:00")
+        db.generate(now)
+        val id = db.tasksOf(t.id).single().id
+        db.snooze(id, at("2026-01-05T11:00"))
+        db.generate(now)
+        assertEquals(at("2026-01-05T11:00"), db.items(now).single().due)
+        db.save(t.copy(name = "new", comment = "c"), now)
+        assertEquals(at("2026-01-05T11:00"), db.items(now).single().due)
+        db.snooze(id, null)
+        assertEquals(at("2026-01-05T09:00"), db.items(now).single().due)
+        // A later time in the schedule replaces it, and the next task makes it missed.
+        db.snooze(id, at("2026-01-08T09:00"))
+        db.save(t.copy(schedule = t.schedule.copy(times = listOf(LocalTime.of(12, 0)))), now)
+        assertEquals(at("2026-01-05T12:00"), db.items(now).single().due)
+        db.snooze(id, at("2026-01-08T09:00"))
+        db.generate(at("2026-01-06T11:59"))
+        assertEquals(listOf("2026-01-06 ACTIVE", "2026-01-05 ACTIVE"), states(t.id))
+        db.generate(at("2026-01-06T12:00"))
+        assertEquals(listOf("2026-01-06 ACTIVE", "2026-01-05 MISSED"), states(t.id))
+    }
+
+    @Test fun exceptionKeepsItsSnoozeUntilItsTimeChanges() {
+        val now = at("2026-01-05T10:00")
+        val t = add(Repeat.DAYS)
+        db.save(t.copy(exceptions = mapOf(d("2026-01-05") to listOf(newTask(d("2026-01-05"), LocalTime.of(8, 0))))), now)
+        fun task() = thread(t.id).exceptions.getValue(d("2026-01-05")).single()
+        db.snooze(task().id, at("2026-01-05T20:00"))
+        fun change(task: Task) = db.save(thread(t.id).copy(exceptions = mapOf(task.date to listOf(task))), now)
+        change(task().copy(comment = "own", commentSynced = false))
+        assertEquals("own 2026-01-05T20:00", "${task().comment} ${task().snoozedUntil}")
+        change(task().copy(time = LocalTime.of(9, 0)))
+        assertEquals("09:00 null", "${task().time} ${task().snoozedUntil}")
+    }
+
+    @Test fun emptyCommentFollowsTheThreadAgain() {
+        val t = add(Repeat.DAYS)
+        db.save(t.copy(comment = "all"), at("2026-01-05T08:00"))
+        db.generate(at("2026-01-05T08:00"))
+        val id = db.tasksOf(t.id).single().id
+        db.setComment(listOf(id), "own")
+        db.setComment(listOf(id), "")
+        assertEquals("all", db.tasksOf(t.id).single().comment)
+        db.save(t.copy(comment = "new"), at("2026-01-05T08:00"))
+        assertEquals("new", db.tasksOf(t.id).single().comment)
+    }
+
+    @Test fun upgradesVersion15() {
+        val t = add(Repeat.DAYS)
+        addBlock("b")
+        db.generate(at("2026-01-05T08:00"))
+        db.writableDatabase.execSQL("ALTER TABLE block ADD COLUMN empty_since TEXT")
+        db.writableDatabase.execSQL("ALTER TABLE task DROP COLUMN snoozed_until")
+        db.onUpgrade(db.writableDatabase, 15, 16)
+        assertNull(db.tasksOf(t.id).single().snoozedUntil)
+        addBlock("c")
+        assertEquals(listOf("b", "c"), db.blocks().map { it.name })
     }
 
     @Test fun finishedTasksKnowTheirBlockAndWhenTheirThreadWasDeleted() {

@@ -193,4 +193,12 @@ class ScheduleTest {
         assertEquals(d("2026-01-02"), t.copy(exceptions = mapOf(tasks("2026-01-02", 9))).lastOn(d("2026-01-04")))
         assertNull(TaskThread(name = "", schedule = onDates(mapOf(d("2026-01-05") to weekly.times)), exceptions = mapOf(tasks("2026-01-05"))).nextAfter(d("2026-01-01")))
     }
+
+    @Test fun snoozes() {
+        fun of(now: String, hour: Int = 9) = Task(0, "", d("2026-01-05"), LocalTime.of(hour, 0), State.ACTIVE, "", at(now), null, true).snoozes(at(now)).map { "$it" }
+        assertEquals(listOf("2026-01-07T13:30", "2026-01-08T09:00", "2026-01-10T09:00"), of("2026-01-07T12:30:45")) // a Wednesday
+        assertEquals(listOf("2026-01-10T13:00", "2026-01-11T09:00", "2026-01-17T09:00"), of("2026-01-10T12:00")) // a Saturday
+        assertEquals("2026-01-08T09:00", of("2026-01-08T01:00")[1]) // still Wednesday's day
+        assertEquals("2026-01-09T00:00", of("2026-01-08T01:00", 0)[1])
+    }
 }
