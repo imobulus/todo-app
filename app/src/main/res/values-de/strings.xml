@@ -67,6 +67,9 @@
     <string name="task_at">Aufgabe am %s</string>
     <string name="schedule">Zeitplan</string>
     <string name="as_block">Zeitplan wie im Block</string>
+    <string name="pause_until">Pausieren bis…</string>
+    <string name="paused_until">Pausiert bis %s</string>
+    <string name="resume">Fortsetzen</string>
     <string name="exceptions">Ausnahmen</string>
     <string name="back_to_schedule">Zurück zum Zeitplan</string>
     <string name="add_time">Uhrzeit hinzufügen</string>

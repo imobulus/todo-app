@@ -67,6 +67,9 @@
     <string name="task_at">任务：%s</string>
     <string name="schedule">日程</string>
     <string name="as_block">与分组日程相同</string>
+    <string name="pause_until">暂停至…</string>
+    <string name="paused_until">暂停至 %s</string>
+    <string name="resume">恢复</string>
     <string name="exceptions">例外</string>
     <string name="back_to_schedule">恢复为日程安排</string>
     <string name="add_time">添加时间</string>

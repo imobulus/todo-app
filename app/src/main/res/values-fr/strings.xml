@@ -67,6 +67,9 @@
     <string name="task_at">Tâche du %s</string>
     <string name="schedule">Planning</string>
     <string name="as_block">Même planning que le bloc</string>
+    <string name="pause_until">Suspendre jusqu\'au…</string>
+    <string name="paused_until">En pause jusqu\'au %s</string>
+    <string name="resume">Reprendre</string>
     <string name="exceptions">Exceptions</string>
     <string name="back_to_schedule">Revenir au planning</string>
     <string name="add_time">Ajouter une heure</string>

@@ -122,7 +122,7 @@ private fun readableMillis(millis: Long) =
 /** Adds a task to a block, on the block's schedule. */
 private fun addThread(db: Db, context: Context, name: String, block: Block): Item? {
     val now = LocalDateTime.now()
-    val id = db.save(TaskThread(name = name, blockId = block.id, schedule = block.schedule.forThread(now.toLocalDate()), linked = true), now)
+    val id = db.save(TaskThread(name = name, blockId = block.id, schedule = FullSchedule(block.schedule.forThread(now.toLocalDate()), linked = true)), now)
     taskLists.added += id
     refresh(context)
     return db.items(now).find { it.thread?.id == id }
@@ -272,7 +272,7 @@ fun CurrentScreen(cross: () -> Float, loadedAt: LocalDateTime, notificationsOn: 
         },
         floatingActionButton = {
             MainButtons(cross, stringResource(R.string.all_tasks), { go(Screen.All) }) {
-                go(Screen.EditThread(TaskThread(name = "", schedule = onceAt(LocalDateTime.now())), null, Screen.Current))
+                go(Screen.EditThread(TaskThread(name = "", schedule = FullSchedule(onceAt(LocalDateTime.now()))), null, Screen.Current))
             }
         },
         floatingActionButtonPosition = if (leftHanded) FabPosition.Start else FabPosition.End,
@@ -1011,7 +1011,8 @@ fun AllScreen(cross: () -> Float, reload: () -> Unit, go: (Screen) -> Unit) {
                     supportingContent = {
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             val task = finished[thread.id]
-                            if (block == null || !thread.linked) ScheduleLine(thread.schedule, block?.schedule, task) else if (task != null) StateText(task.state, "")
+                            if (block == null || !thread.schedule.linked) ScheduleLine(thread.schedule.base, block?.schedule, task) else if (task != null) StateText(task.state, "")
+                            thread.schedule.pauseEnd?.let { IconText(R.drawable.ic_pause, stringResource(R.string.paused_until, ""), it.format(dateFormat)) }
                             if (thread.comment.isNotEmpty()) SmallGreyText(thread.comment)
                         }
                     },
@@ -1039,7 +1040,7 @@ fun AllScreen(cross: () -> Float, reload: () -> Unit, go: (Screen) -> Unit) {
         },
         floatingActionButton = {
             MainButtons(cross, stringResource(R.string.current_tasks), { go(Screen.Current) }) {
-                go(Screen.EditThread(TaskThread(name = "", schedule = onceAt(LocalDateTime.now())), null, Screen.All))
+                go(Screen.EditThread(TaskThread(name = "", schedule = FullSchedule(onceAt(LocalDateTime.now()))), null, Screen.All))
             }
         },
         floatingActionButtonPosition = if (leftHanded) FabPosition.Start else FabPosition.End,
@@ -1188,16 +1189,29 @@ private fun DatePick(date: LocalDate, onPick: (LocalDate) -> Unit, button: @Comp
 }
 
 @Composable
-private fun DateDialog(initial: LocalDate, onClose: () -> Unit, onDelete: (() -> Unit)? = null, onPick: (LocalDate) -> Unit) {
+private fun DateDialog(
+    initial: LocalDate, onClose: () -> Unit, onDelete: (() -> Unit)? = null, title: String? = null,
+    /** Earlier days cannot be picked. */
+    first: LocalDate = LocalDate.MIN,
+    onPick: (LocalDate) -> Unit,
+) {
     // The picker works in UTC midnights.
-    val state = rememberDatePickerState(initial.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli())
+    val state = rememberDatePickerState(
+        initial.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(),
+        selectableDates = object : SelectableDates {
+            override fun isSelectableDate(utcTimeMillis: Long) = Instant.ofEpochMilli(utcTimeMillis).atZone(ZoneOffset.UTC).toLocalDate() >= first
+        },
+    )
     DatePickerDialog(
         onDismissRequest = onClose,
         confirmButton = {
             val pick = { onPick(state.selectedDateMillis?.let { Instant.ofEpochMilli(it).atZone(ZoneOffset.UTC).toLocalDate() } ?: initial) }
             DialogButtons(onClose, pick, onDelete)
         },
-    ) { DatePicker(state) }
+    ) {
+        if (title == null) DatePicker(state)
+        else DatePicker(state, title = { Text(title, Modifier.padding(start = 24.dp, top = 16.dp, end = 12.dp), style = MaterialTheme.typography.labelLarge) })
+    }
 }
 
 /** Below lines that start with an icon, in line with those. */
@@ -1342,9 +1356,9 @@ private fun YearDaysDialog(initial: Set<MonthDay>, onClose: () -> Unit, onDelete
 private fun scheduledTasks(thread: TaskThread, original: TaskThread, existing: List<Task>, date: LocalDate): List<Task> {
     val now = LocalDateTime.now()
     // Unless they are those of an exception that is being ended.
-    val there = existing.filter { it.date == date && (it.state != State.ACTIVE || date !in original.exceptions) }.sortedBy { it.time }
-    if (there.isNotEmpty() && date !in original.exceptions) return there
-    val times = if (thread.schedule.lastOn(date) == date) thread.schedule.timesOn(date).notReplaced(date, now) else emptyList()
+    val there = existing.filter { it.date == date && (it.state != State.ACTIVE || date !in original.schedule.exceptions) }.sortedBy { it.time }
+    if (there.isNotEmpty() && date !in original.schedule.exceptions) return there
+    val times = if (thread.schedule.base.lastOn(date) == date) thread.schedule.base.timesOn(date).notReplaced(date, now) else emptyList()
     return (there + (times - there.map { it.time }.toSet()).map { newTask(date, it, now) }).sortedBy { it.time }
 }
 
@@ -1360,7 +1374,7 @@ private fun ExceptionsField(thread: TaskThread, original: TaskThread, existing: 
     ) {
         Icon(painterResource(R.drawable.ic_exception), null, tint = MaterialTheme.colorScheme.outline)
         Text(stringResource(R.string.exceptions))
-        val days = thread.exceptions.keys.filter { it >= today }.sorted()
+        val days = thread.schedule.exceptions.keys.filter { it >= today }.sorted()
         SmallGreyText(days.take(4).joinToString("  ") { it.format(monthDayFormat) } + if (days.size > 4) "  +${days.size - 4}" else "")
     }
     if (choosing) AlertDialog(
@@ -1369,10 +1383,11 @@ private fun ExceptionsField(thread: TaskThread, original: TaskThread, existing: 
         text = {
             CalendarMonths((0L..23L).map(YearMonth.from(today)::plusMonths), 0, YearMonth::lengthOfMonth) { month, n ->
                 val date = month.atDay(n)
-                val exception = thread.exceptions[date]
-                val times = if (date >= today && thread.lastOn(date) == date) thread.timesOn(date) else emptyList()
+                val exception = thread.schedule.exceptions[date]
+                val times = if (date >= today && thread.schedule.lastOn(date) == date) thread.schedule.timesOn(date) else emptyList()
                 // Filled if there is something to do, with a ring if that is an exception.
                 val past = date < today
+                val paused = thread.schedule.pausedUntil.let { it != null && date < it }
                 Box(
                     Modifier.size(38.dp, 40.dp).clip(CircleShape).clickable(!past, role = Role.Button) { editing = date }.padding(2.dp)
                         .background(if (times.isEmpty()) Color.Transparent else MaterialTheme.colorScheme.secondaryContainer, CircleShape)
@@ -1380,7 +1395,7 @@ private fun ExceptionsField(thread: TaskThread, original: TaskThread, existing: 
                         .semantics { contentDescription = "${date.format(dateFormat)} ${times.joinToString(" ")}" },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text("$n", color = LocalContentColor.current.copy(alpha = if (past) 0.38f else 1f), style = MaterialTheme.typography.bodyMedium)
+                    Text("$n", color = LocalContentColor.current.copy(alpha = if (past || paused) 0.38f else 1f), style = MaterialTheme.typography.bodyMedium)
                 }
             }
         },
@@ -1390,11 +1405,33 @@ private fun ExceptionsField(thread: TaskThread, original: TaskThread, existing: 
     )
     editing?.let { date ->
         val scheduled = scheduledTasks(thread, original, existing, date)
-        DayDialog(thread, date, thread.exceptions[date] ?: scheduled, isException = date in thread.exceptions, { editing = null }) { tasks ->
+        DayDialog(thread, date, thread.schedule.exceptions[date] ?: scheduled, isException = date in thread.schedule.exceptions, { editing = null }) { tasks ->
             fun List<Task>.content() = map { it.time to if (it.commentSynced) null else it.comment }
             onChange(date, tasks?.takeIf { it.content() != scheduled.content() })
             editing = null
         }
+    }
+}
+
+/** When the pause ends, if there is one now. */
+private val FullSchedule.pauseEnd get() = pausedUntil?.takeIf { it > dayStart(LocalDateTime.now()).toLocalDate() }
+
+/** The line that starts a pause, by asking for its end, and ends it. */
+@Composable
+private fun PauseField(until: LocalDate?, onChange: (LocalDate?) -> Unit) {
+    var choosing by remember { mutableStateOf(false) }
+    val tomorrow = dayStart(LocalDateTime.now()).toLocalDate().plusDays(1)
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(role = Role.Button) { choosing = true },
+        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(painterResource(R.drawable.ic_pause), null, tint = if (until == null) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.primary)
+        Text(if (until == null) stringResource(R.string.pause_until) else stringResource(R.string.paused_until, until.format(dateFormat)), Modifier.weight(1f))
+        if (until != null) GreyButton(R.drawable.ic_play, stringResource(R.string.resume)) { onChange(null) }
+    }
+    if (choosing) DateDialog(until ?: tomorrow.plusDays(6), { choosing = false }, title = stringResource(R.string.pause_until), first = tomorrow) {
+        onChange(maxOf(it, tomorrow))
+        choosing = false
     }
 }
 
@@ -1421,7 +1458,7 @@ private fun DayDialog(thread: TaskThread, date: LocalDate, initial: List<Task>, 
                         GreyButton(R.drawable.ic_remove, "${stringResource(R.string.delete)} ${task.time}") { tasks = tasks.filter { it !== task } }
                     } else StateText(task.state, "", Modifier.padding(end = 12.dp))
                 }
-                AddLineButton(stringResource(R.string.add_time)) { editing = newTask(date, tasks.lastOrNull()?.time ?: thread.schedule.times.first()) }
+                AddLineButton(stringResource(R.string.add_time)) { editing = newTask(date, tasks.lastOrNull()?.time ?: thread.schedule.base.times.first()) }
             }
         },
         confirmButton = { DialogButtons(onClose, { onSave(tasks) }) },
@@ -1735,32 +1772,34 @@ fun EditThreadScreen(original: TaskThread, task: Task?, close: () -> Unit) {
         tasks.filter { it.date >= LocalDate.now() && !it.commentSynced }.groupBy { it.date }.mapValues { (_, day) -> day.associate { it.time to it.comment } }
     }
     val block = remember { db.blocks().find { it.id == original.blockId } }
-    var draft by remember { mutableStateOf(ScheduleDraft(original.schedule, ownComments)) }
+    var draft by remember { mutableStateOf(ScheduleDraft(original.schedule.base, ownComments)) }
     /** The schedule that follows the block. Once it is changed here it no longer does. */
-    var linkedTo by remember { mutableStateOf(draft.result.takeIf { original.linked }) }
+    var linkedTo by remember { mutableStateOf(draft.result.takeIf { original.schedule.linked }) }
     var state by remember { mutableStateOf(task?.state ?: State.ACTIVE) }
     var comment by remember { mutableStateOf(task?.comment.orEmpty()) }
     var synced by remember { mutableStateOf(task?.commentSynced == true) }
     val snoozedBefore = remember { task?.snoozedUntil?.takeIf { it > LocalDateTime.now() } }
     var snoozedUntil by remember { mutableStateOf(snoozedBefore) }
     var threadComment by remember { mutableStateOf(original.comment) }
+    var pausedUntil by remember { mutableStateOf(original.schedule.pausedUntil) }
     var viewing by remember { mutableStateOf<Task?>(null) }
     /** Exceptions that were changed here, with null for a day that is back to the schedule. */
     var changedDays by remember { mutableStateOf(emptyMap<LocalDate, List<Task>?>()) }
     fun Map<LocalDate, List<Task>>.changed() = if (draft.schedule.repeat == Repeat.DATES) draft.commentedDates(this) else
-        (if (original.schedule.repeat == Repeat.DATES) changedDays else this + changedDays).mapNotNull { (date, tasks) -> tasks?.let { date to it } }.toMap()
+        (if (original.schedule.base.repeat == Repeat.DATES) changedDays else this + changedDays).mapNotNull { (date, tasks) -> tasks?.let { date to it } }.toMap()
+    fun schedule(exceptions: Map<LocalDate, List<Task>>) = FullSchedule(draft.result, linked = draft.result == linkedTo, exceptions, pausedUntil)
 
     EditWindow(
         name, { name = it },
         onSave = {
             task?.saveChanges(db, state, if (synced) task.comment else comment) // a synced one follows when the thread is saved
             if (task != null && snoozedUntil != snoozedBefore) db.snooze(task.id, snoozedUntil)
-            val edited = original.copy(name = name.trim().ifEmpty { original.name }, schedule = draft.result, comment = threadComment.trim(), linked = draft.result == linkedTo)
-                .copy(exceptions = db.threads().find { it.id == original.id }?.exceptions.orEmpty().changed().mapValues { (_, tasks) ->
-                    // The comment of this task may have been changed above.
-                    if (task == null || synced || comment.trim() == task.comment) tasks
-                    else tasks.map { if (it.id == task.id) it.copy(comment = comment.trim(), commentSynced = comment.isBlank()) else it }
-                })
+            val exceptions = db.threads().find { it.id == original.id }?.schedule?.exceptions.orEmpty().changed().mapValues { (_, tasks) ->
+                // The comment of this task may have been changed above.
+                if (task == null || synced || comment.trim() == task.comment) tasks
+                else tasks.map { if (it.id == task.id) it.copy(comment = comment.trim(), commentSynced = comment.isBlank()) else it }
+            }
+            val edited = original.copy(name = name.trim().ifEmpty { original.name }, schedule = schedule(exceptions), comment = threadComment.trim())
             db.saveEdited(original, edited, LocalDateTime.now())
             refresh(context)
             // Today's tasks are not among the commented dates once they are there.
@@ -1803,13 +1842,14 @@ fun EditThreadScreen(original: TaskThread, task: Task?, close: () -> Unit) {
             stringResource(if (once) R.string.comment else R.string.thread_comment), R.drawable.ic_repeat.takeIf { !once },
         )
         if (block != null) SwitchRow(stringResource(R.string.as_block), draft.result == linkedTo, indent = 0.dp) {
-            if (it) draft = ScheduleDraft(block.schedule.forThread(LocalDate.now(), since = original.schedule.start), ownComments)
+            if (it) draft = ScheduleDraft(block.schedule.forThread(LocalDate.now(), since = original.schedule.base.start), ownComments)
             linkedTo = draft.result.takeIf { _ -> it }
         }
         ScheduleFields(draft, threadComment.trim())
         if (!once && draft.schedule.repeat != Repeat.DATES) ExceptionsField(
-            original.copy(schedule = draft.result, comment = threadComment.trim(), exceptions = original.exceptions.changed()), original, tasks,
+            original.copy(schedule = schedule(original.schedule.exceptions.changed()), comment = threadComment.trim()), original, tasks,
         ) { date, changed -> changedDays = changedDays + (date to changed) }
+        if (!once) PauseField(schedule(emptyMap()).pauseEnd) { pausedUntil = it }
         if (history.isNotEmpty()) {
             HistoryLine(HISTORY, stringResource(R.string.history), Modifier.offset(x = (-8).dp)) // the triangle has 8 dp around it
             if (HISTORY !in folded) history.take(100).forEach {

@@ -48,32 +48,37 @@ fun onDates(dates: Map<LocalDate, List<LocalTime>>): Schedule {
     return Schedule(dates.getValue(first), first, Repeat.DATES, dates = dates)
 }
 
-/** Groups threads. Its schedule is the one that new threads in it start with. */
+/** Groups threads. Its schedule is the base that new threads in it start with and share. */
 data class Block(val id: Long = 0, val name: String, val schedule: Schedule)
 
 /** Generates [Task]s on its schedule, which start with its [comment]. A one-time task has a thread too, with [Repeat.ONCE]. */
-data class TaskThread(
-    val id: Long = 0, val name: String, val blockId: Long? = null, val schedule: Schedule, val comment: String = "",
+data class TaskThread(val id: Long = 0, val name: String, val blockId: Long? = null, val schedule: FullSchedule, val comment: String = "")
+
+/** The [base], which a thread can share with its block, and what is always its own: exceptions and a pause. */
+data class FullSchedule(
+    val base: Schedule,
+    /** Whether [base] is that of the block and follows it. */
+    val linked: Boolean = false,
     /**
-     * Days with their own tasks in place of those of the schedule, maybe none. These exist in advance; new ones have the id 0.
-     * ONCE has none. For DATES they have the times of the schedule, and are there because of a comment.
+     * Days with their own tasks in place of those of [base], maybe none. These exist in advance; new ones have the id 0.
+     * ONCE has none. For DATES they have the times of [base], and are there because of a comment.
      */
     val exceptions: Map<LocalDate, List<Task>> = emptyMap(),
-    /** Whether [schedule] is that of the block and follows it. */
-    val linked: Boolean = false,
+    /** The tasks of days before this one are skipped when they appear. ONCE has no pause. */
+    val pausedUntil: LocalDate? = null,
 ) {
     /** For a day that it has, see [lastOn]. */
-    fun timesOn(date: LocalDate) = exceptions[date]?.run { map { it.time }.distinct().sorted() } ?: schedule.timesOn(date)
+    fun timesOn(date: LocalDate) = exceptions[date]?.run { map { it.time }.distinct().sorted() } ?: base.timesOn(date)
 
     /** The latest date with tasks on or before [day], or null if there is none. */
     fun lastOn(day: LocalDate): LocalDate? {
-        val regular = generateSequence(schedule.lastOn(day)) { schedule.lastOn(it.minusDays(1)) }.firstOrNull { it !in exceptions }
+        val regular = generateSequence(base.lastOn(day)) { base.lastOn(it.minusDays(1)) }.firstOrNull { it !in exceptions }
         return (exceptions.filterValues { it.isNotEmpty() }.keys.filter { it <= day } + listOfNotNull(regular)).maxOrNull()
     }
 
     /** The first date with tasks after [day], or null if there is none. */
     fun nextAfter(day: LocalDate): LocalDate? {
-        val regular = generateSequence(schedule.nextAfter(day), schedule::nextAfter).firstOrNull { it !in exceptions }
+        val regular = generateSequence(base.nextAfter(day), base::nextAfter).firstOrNull { it !in exceptions }
         return (exceptions.filterValues { it.isNotEmpty() }.keys.filter { it > day } + listOfNotNull(regular)).minOrNull()
     }
 

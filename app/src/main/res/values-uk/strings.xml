@@ -67,6 +67,9 @@
     <string name="task_at">Завдання: %s</string>
     <string name="schedule">Розклад</string>
     <string name="as_block">Розклад як у блоку</string>
+    <string name="pause_until">Призупинити до…</string>
+    <string name="paused_until">Призупинено до: %s</string>
+    <string name="resume">Відновити</string>
     <string name="exceptions">Винятки</string>
     <string name="back_to_schedule">Повернути за розкладом</string>
     <string name="add_time">Додати час</string>

@@ -45,7 +45,7 @@ private fun fill(db: Db, now: LocalDateTime) {
     fun bits(vararg bits: Int) = bits.fold(0L) { mask, bit -> mask or (1L shl bit) }
     fun block(name: String, schedule: Schedule) = Block(db.save(Block(name = name, schedule = schedule), created), name, schedule)
     fun thread(name: String, schedule: Schedule, block: Block? = null, comment: String = "") =
-        db.save(TaskThread(name = name, blockId = block?.id, schedule = schedule, comment = comment, linked = schedule == block?.schedule), created)
+        db.save(TaskThread(name = name, blockId = block?.id, schedule = FullSchedule(schedule, linked = schedule == block?.schedule), comment = comment), created)
     fun once(date: LocalDate, hour: Int) = Schedule(at(hour), date)
 
     val workdays = Schedule(at(9), first, Repeat.WEEKDAYS, bits(*(DayOfWeek.MONDAY.ordinal..DayOfWeek.FRIDAY.ordinal).toList().toIntArray()))
@@ -93,7 +93,7 @@ private fun fill(db: Db, now: LocalDateTime) {
         for (item in db.items(moment)) {
             val thread = item.thread ?: continue
             if (item.done || item.due > moment || thread.id == overdue) continue
-            if (item.task.id % 8 == 0L && thread.schedule.repeat != Repeat.ONCE) continue // to be missed later on
+            if (item.task.id % 8 == 0L && thread.schedule.base.repeat != Repeat.ONCE) continue // to be missed later on
             val state = if (random.nextInt(8) == 0) State.SKIPPED else State.DONE
             db.setState(listOf(item.task.id), state, moment)
             if (random.nextInt(8) == 0) db.setComment(listOf(item.task.id), if (state == State.SKIPPED) "Not feeling well" else "Took a while")
@@ -102,14 +102,15 @@ private fun fill(db: Db, now: LocalDateTime) {
 
     // Whatever the time is now, something is due, finished, and about to be due.
     val open = now.minusHours(1).withSecond(0).withNano(0)
-    fun today(name: String, time: LocalDateTime, comment: String = "") = db.save(TaskThread(name = name, schedule = onceAt(time), comment = comment), open)
+    fun today(name: String, time: LocalDateTime, comment: String = "") = db.save(TaskThread(name = name, schedule = FullSchedule(onceAt(time)), comment = comment), open)
     today("Once, due now", open)
     val done = today("Once, done today", open)
     val skipped = today("Once, skipped today", open)
     today("Once, due in 2 minutes", now.plusMinutes(2), "To see the notification")
+    db.save(TaskThread(name = "Paused for a week", schedule = FullSchedule(Schedule(listOf(LocalTime.of(0, 1)), today, Repeat.DAYS), pausedUntil = today.plusDays(7))), open)
     val stretch = db.threads().single { it.name == "Stretch" }
     val other = today.plusDays(2)
-    db.save(stretch.copy(exceptions = mapOf(other to listOf(newTask(other, LocalTime.of(7, 0), now), newTask(other, LocalTime.of(18, 0), now, "With the new mat")), today.plusDays(4) to emptyList())), now)
+    db.save(stretch.copy(schedule = stretch.schedule.copy(exceptions = mapOf(other to listOf(newTask(other, LocalTime.of(7, 0), now), newTask(other, LocalTime.of(18, 0), now, "With the new mat")), today.plusDays(4) to emptyList()))), now)
     db.generate(now)
     db.setState(db.tasksOf(done).map { it.id }, State.DONE, now)
     db.setState(db.tasksOf(skipped).map { it.id }, State.SKIPPED, now)

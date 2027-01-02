@@ -33,7 +33,7 @@ class TaskListsTest {
         val items = arrayOf(item(1, 8, State.MISSED, eleven), item(2, 11), done(3, 7, ten.minusHours(1)), item(4, 15))
         assertEquals(listOf(listOf(1L), listOf(2L), listOf(3L)), arrange(ten, eleven, *items))
         lists.added += 9
-        val new = item(5, 11).copy(thread = TaskThread(9, "", schedule = onceAt(eleven)))
+        val new = item(5, 11).copy(thread = TaskThread(9, "", schedule = FullSchedule(onceAt(eleven))))
         assertEquals(listOf(listOf(1L, 5L), listOf(2L), listOf(3L)), arrange(ten, eleven, *items, new))
         val deleted = done(3, 7, ten.minusHours(1), deletedAt = eleven)
         assertEquals(listOf(listOf(1L), listOf(2L), listOf<Long>()), arrange(ten, eleven, items[0], items[1], deleted))

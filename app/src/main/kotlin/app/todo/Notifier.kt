@@ -73,8 +73,8 @@ private fun refreshInBackground(context: Context) {
         putBoolean("dismissed", dismissed)
     }
 
-    val nextAppearances = db.threads().mapNotNull { thread ->
-        thread.nextAfter(thread.current(now) ?: now.toLocalDate().minusDays(1))?.let { appearsAt(it, thread.timesOn(it).first()) }
+    val nextAppearances = db.threads().map { it.schedule }.mapNotNull { schedule ->
+        schedule.nextAfter(schedule.current(now) ?: now.toLocalDate().minusDays(1))?.let { appearsAt(it, schedule.timesOn(it).first()) }
     }
     val wakeAt = (items.map { it.due } + nextAppearances).map { it.millis() }.plus(snoozeUntil).plus(choiceUntil).filter { it > nowMs }.minOrNull()
     val alarms = context.getSystemService(AlarmManager::class.java)

@@ -67,6 +67,9 @@
     <string name="task_at">Tarea del %s</string>
     <string name="schedule">Horario</string>
     <string name="as_block">Mismo horario que el bloque</string>
+    <string name="pause_until">Pausar hasta…</string>
+    <string name="paused_until">En pausa hasta: %s</string>
+    <string name="resume">Reanudar</string>
     <string name="exceptions">Excepciones</string>
     <string name="back_to_schedule">Volver al horario</string>
     <string name="add_time">Añadir hora</string>

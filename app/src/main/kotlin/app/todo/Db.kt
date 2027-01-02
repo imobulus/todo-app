@@ -66,7 +66,7 @@ private const val TASK_COLUMNS = "id, name, date, time, state, comment, created_
 data class Deletion(val id: Long, val name: String, val isBlock: Boolean, val at: LocalDateTime)
 
 // shortcut: queries run on the main thread, move them off it if the list ever reaches many thousands of tasks
-class Db(context: Context, name: String?) : SQLiteOpenHelper(context, name, null, 16) {
+class Db(context: Context, name: String?) : SQLiteOpenHelper(context, name, null, 17) {
     companion object {
         private var instance: Db? = null
         fun get(context: Context) = instance ?: Db(context.applicationContext, "todo.db").also { instance = it }
@@ -94,6 +94,13 @@ class Db(context: Context, name: String?) : SQLiteOpenHelper(context, name, null
         addFinalAt(db)
         addLinked(db)
         addSnoozedUntil(db)
+        addPause(db)
+    }
+
+    /** task.paused tells that a pause has skipped the task. It does so only once, as the user may make it active again. */
+    private fun addPause(db: SQLiteDatabase) {
+        db.execSQL("ALTER TABLE thread ADD COLUMN paused_until TEXT")
+        db.execSQL("ALTER TABLE task ADD COLUMN paused INTEGER NOT NULL DEFAULT 0")
     }
 
     private fun addSnoozedUntil(db: SQLiteDatabase) = db.execSQL("ALTER TABLE task ADD COLUMN snoozed_until TEXT")
@@ -239,6 +246,7 @@ class Db(context: Context, name: String?) : SQLiteOpenHelper(context, name, null
         }
         // Databases of version 15 also have a column block.empty_since, which is no longer used.
         if (oldVersion < 16) addSnoozedUntil(db)
+        if (oldVersion < 17) addPause(db)
     }
 
     private fun <T> query(sql: String, vararg args: Any, read: (Cursor) -> T): List<T> =
@@ -273,15 +281,19 @@ class Db(context: Context, name: String?) : SQLiteOpenHelper(context, name, null
         val exceptions = query("SELECT thread_id, date FROM exception_day ORDER BY date") { it.getLong(0) to LocalDate.parse(it.getString(1)) }
             .groupBy({ it.first }, { it.second })
         return threadsWithoutExceptions().map { thread ->
-            thread.copy(exceptions = exceptions[thread.id].orEmpty().associateWith { date -> tasks[thread.id].orEmpty().filter { it.date == date } })
+            thread.copy(schedule = thread.schedule.copy(
+                exceptions = exceptions[thread.id].orEmpty().associateWith { date -> tasks[thread.id].orEmpty().filter { it.date == date } },
+            ))
         }
     }
 
     private fun threadsWithoutExceptions() = query(
-        "SELECT id, name, (SELECT id FROM block WHERE id = block_id AND deleted_at IS NULL), time, start, repeat, every, parts, days, comment, linked " +
+        "SELECT id, name, (SELECT id FROM block WHERE id = block_id AND deleted_at IS NULL), time, start, repeat, every, parts, days, comment, linked, paused_until " +
             "FROM thread WHERE deleted_at IS NULL ORDER BY id",
     ) {
-        TaskThread(it.getLong(0), it.getString(1), if (it.isNull(2)) null else it.getLong(2), readSchedule(it, 3), it.getString(9), linked = it.getInt(10) == 1)
+        TaskThread(it.getLong(0), it.getString(1), if (it.isNull(2)) null else it.getLong(2), comment = it.getString(9), schedule = FullSchedule(
+            readSchedule(it, 3), linked = it.getInt(10) == 1, pausedUntil = it.getString(11)?.let(LocalDate::parse),
+        ))
     }
 
     private fun readTask(c: Cursor) = Task(
@@ -318,19 +330,19 @@ class Db(context: Context, name: String?) : SQLiteOpenHelper(context, name, null
             val replaced = it.getInt(11) == 1
             val thread = if (it.isNull(10)) null else threads[it.getLong(10)]
             Item(task, thread.takeIf { !replaced }, blocks[thread?.blockId], it.getString(12)?.let(LocalDateTime::parse))
-        }.filter { it.done || it.thread == null || it.thread.current(now).let { day -> day != null && it.task.date <= day } }
+        }.filter { it.done || it.thread == null || it.thread.schedule.current(now).let { day -> day != null && it.task.date <= day } }
     }
 
-    /** Creates the tasks that are due to appear. A task still active when its thread's next one becomes due is missed. */
+    /** Creates the tasks that are due to appear, and skips those of a pause. A task still active when its thread's next one becomes due is missed. */
     // shortcut: days when the phone was off the whole time leave no missed tasks, add them here if the gaps matter
     fun generate(now: LocalDateTime) = transaction {
         // The clock was wrongly set ahead: what was missed only then is not, and the tasks of days to come would block the real ones.
         execSQL("UPDATE task SET state = 'ACTIVE', final_at = NULL WHERE state = 'MISSED' AND final_at > ? AND thread_id IS NOT NULL", arrayOf<Any>("$now"))
         execSQL("DELETE FROM task WHERE state = 'ACTIVE' AND date > ? AND NOT $EXCEPTION", arrayOf<Any>("${now.toLocalDate()}"))
         for (thread in threads()) {
-            val date = thread.current(now) ?: continue
-            val times = thread.timesOn(date)
-            val once = thread.schedule.repeat == Repeat.ONCE
+            val date = thread.schedule.current(now) ?: continue
+            val times = thread.schedule.timesOn(date)
+            val once = thread.schedule.base.repeat == Repeat.ONCE
             // A later task can exist after the schedule was edited; do not go back behind it. One after today was ticked while the clock was ahead.
             if (!once && exists("SELECT 1 FROM task WHERE thread_id = ? AND date > ? AND date <= ? AND NOT $EXCEPTION", thread.id, date, now.toLocalDate())) continue
 
@@ -340,11 +352,16 @@ class Db(context: Context, name: String?) : SQLiteOpenHelper(context, name, null
             val wanted = if (isNew || present.isNotEmpty()) times.notReplaced(date, now) else times
             for (time in wanted - present.toSet()) addTask(thread, date, time, null, now)
 
-            if (thread.nextAfter(date) == null && !exists("SELECT 1 FROM task WHERE thread_id = ? AND (state = 'ACTIVE' OR final_at >= ?)", thread.id, dayStart(now))) {
+            if (thread.schedule.nextAfter(date) == null && !exists("SELECT 1 FROM task WHERE thread_id = ? AND (state = 'ACTIVE' OR final_at >= ?)", thread.id, dayStart(now))) {
                 // Finished before today: the schedule has nothing left to do, its tasks stay as history.
                 execSQL("DELETE FROM thread WHERE id = ?", arrayOf<Any>(thread.id))
             }
         }
+        execSQL(
+            "UPDATE task SET state = 'SKIPPED', final_at = ?1, paused = 1 WHERE state = 'ACTIVE' AND NOT paused AND date || 'T' || min(time, '$DAY_START') <= ?1 " +
+                "AND EXISTS (SELECT 1 FROM thread WHERE thread.id = task.thread_id AND deleted_at IS NULL AND paused_until > task.date)",
+            arrayOf<Any>("$now"),
+        )
         execSQL("UPDATE task SET state = 'MISSED', final_at = ? WHERE state = 'ACTIVE' AND NOT $DELETED AND $REPLACED", arrayOf<Any>("$now", "$now"))
     }
 
@@ -379,7 +396,7 @@ class Db(context: Context, name: String?) : SQLiteOpenHelper(context, name, null
         )
     }
 
-    /** Threads that are linked to the block follow its schedule. Call [generate] afterwards. */
+    /** The block's schedule is the base of the threads linked to it. Call [generate] afterwards. */
     fun save(block: Block, now: LocalDateTime): Long = transaction {
         val old = blocks().find { it.id == block.id }?.schedule
         val id = put("block", block.id, ContentValues().apply {
@@ -387,8 +404,8 @@ class Db(context: Context, name: String?) : SQLiteOpenHelper(context, name, null
             put(block.schedule)
             if (old == null) put("position", query("SELECT ifnull(max(position) + 1, 0) FROM block") { it.getInt(0) }.single())
         })
-        if (old != null && old != block.schedule) for (thread in threads()) if (thread.blockId == id && thread.linked) {
-            save(thread.copy(schedule = block.schedule.forThread(now.toLocalDate(), since = thread.schedule.start)), now)
+        if (old != null && old != block.schedule) for (thread in threads()) if (thread.blockId == id && thread.schedule.linked) {
+            save(thread.copy(schedule = thread.schedule.copy(base = block.schedule.forThread(now.toLocalDate(), since = thread.schedule.base.start))), now)
         }
         id
     }
@@ -420,12 +437,12 @@ class Db(context: Context, name: String?) : SQLiteOpenHelper(context, name, null
 
     /** Makes the tasks of the days that are exceptions in [thread] those that it has there. Finished ones stay as they are. */
     private fun SQLiteDatabase.saveExceptions(old: Map<LocalDate, List<Task>>, thread: TaskThread, now: LocalDateTime) {
-        for (date in old.keys - thread.exceptions.keys) {
+        for (date in old.keys - thread.schedule.exceptions.keys) {
             execSQL("DELETE FROM exception_day WHERE thread_id = ? AND date = ?", arrayOf<Any>(thread.id, "$date"))
             // Those of today become the scheduled ones again in save().
             if (date > now.toLocalDate()) execSQL("DELETE FROM task WHERE thread_id = ? AND date = ? AND state = 'ACTIVE'", arrayOf<Any>(thread.id, "$date"))
         }
-        for ((date, tasks) in thread.exceptions) if (tasks != old[date]) {
+        for ((date, tasks) in thread.schedule.exceptions) if (tasks != old[date]) {
             execSQL("INSERT OR IGNORE INTO exception_day VALUES(?, ?)", arrayOf<Any>(thread.id, "$date"))
             execSQL(
                 "DELETE FROM task WHERE thread_id = ? AND date = ? AND state = 'ACTIVE' AND id NOT IN (${tasks.joinToString { "${it.id}" }})",
@@ -445,59 +462,68 @@ class Db(context: Context, name: String?) : SQLiteOpenHelper(context, name, null
     fun saveEdited(original: TaskThread, edited: TaskThread, now: LocalDateTime) {
         if (edited == original || edited.name.isEmpty()) return
         if (original.id == 0L || exists("SELECT 1 FROM thread WHERE id = ?", original.id)) save(edited, now)
-        else if (edited.schedule != original.schedule) save(edited.copy(id = 0, schedule = edited.schedule.forThread(now.toLocalDate())), now)
+        else if (edited.schedule.base != original.schedule.base)
+            save(edited.copy(id = 0, schedule = edited.schedule.copy(base = edited.schedule.base.forThread(now.toLocalDate()))), now)
     }
 
     /** Call [generate] afterwards. */
     fun save(edited: TaskThread, now: LocalDateTime): Long = transaction {
         val oldThread = threads().find { it.id == edited.id }
-        val old = oldThread?.schedule
+        val old = oldThread?.schedule?.base
         val oldTimes = old?.times.orEmpty()
         val today = now.toLocalDate()
         // A new time for a one-time thread whose date has passed is meant for today. It moves there with all its tasks.
-        val moves = old != null && old.repeat == Repeat.ONCE && edited.schedule.repeat == Repeat.ONCE &&
-            old.start < today && edited.schedule.start in setOf(old.start, today) && edited.schedule.times != oldTimes
-        val schedule = if (moves) edited.schedule.copy(start = today) else edited.schedule
+        val moves = old != null && old.repeat == Repeat.ONCE && edited.schedule.base.repeat == Repeat.ONCE &&
+            old.start < today && edited.schedule.base.start in setOf(old.start, today) && edited.schedule.base.times != oldTimes
+        val base = edited.schedule.base.let { if (moves) it.copy(start = today) else it }
+        val pausedUntil = edited.schedule.pausedUntil.takeIf { base.repeat != Repeat.ONCE }
         val id = put("thread", edited.id, ContentValues().apply {
             put("name", edited.name)
             put("comment", edited.comment)
-            put("linked", edited.linked)
+            put("linked", edited.schedule.linked)
+            put("paused_until", pausedUntil?.toString())
             if (edited.id == 0L) put("block_id", edited.blockId) // later only setBlock changes it
-            put(schedule)
+            put(base)
         })
-        val thread = edited.copy(id = id, schedule = schedule, exceptions = when (schedule.repeat) {
+        val thread = edited.copy(id = id, schedule = edited.schedule.copy(base = base, pausedUntil = pausedUntil, exceptions = when (base.repeat) {
             Repeat.ONCE -> emptyMap()
             // They follow the dates and times. Tasks of today that are there already do so below.
-            Repeat.DATES -> edited.exceptions.filterKeys {
-                it in schedule.dates && (it > today || it == today && !exists("SELECT 1 FROM task WHERE thread_id = ? AND date = ?", id, it))
+            Repeat.DATES -> edited.schedule.exceptions.filterKeys {
+                it in base.dates && (it > today || it == today && !exists("SELECT 1 FROM task WHERE thread_id = ? AND date = ?", id, it))
             }.mapValues { (date, tasks) ->
-                schedule.timesOn(date).notReplaced(date, now).map { time -> tasks.find { it.time == time } ?: newTask(date, time, now) }
+                base.timesOn(date).notReplaced(date, now).map { time -> tasks.find { it.time == time } ?: newTask(date, time, now) }
             }
-            else -> edited.exceptions
-        })
+            else -> edited.schedule.exceptions
+        }))
+        // Another pause, or none, begins with what the old one has skipped today.
+        if (pausedUntil != oldThread?.schedule?.pausedUntil) execSQL(
+            "UPDATE task SET state = 'ACTIVE', final_at = NULL, paused = 0 " +
+                "WHERE thread_id = ? AND paused AND (state = 'ACTIVE' OR state = 'SKIPPED' AND final_at >= ?) AND NOT $REPLACED",
+            arrayOf<Any>(id, "${dayStart(now)}", "$now"),
+        )
         // Active and today's tasks follow a rename or a changed comment or time, older ones stay as they were.
         execSQL(
             "UPDATE task SET name = ?, comment = CASE comment_synced WHEN 1 THEN ? ELSE comment END " +
                 "WHERE thread_id = ? AND (state = 'ACTIVE' OR date = $NEWEST_DATE AND final_at >= ?)",
             arrayOf<Any>(thread.name, thread.comment, id, "$today", "${dayStart(now)}"),
         )
-        saveExceptions(oldThread?.exceptions.orEmpty(), thread, now)
+        saveExceptions(oldThread?.schedule?.exceptions.orEmpty(), thread, now)
         if (moves) execSQL("UPDATE task SET date = ? WHERE thread_id = ?", arrayOf<Any>("$today", id))
         val dates = query(
             "SELECT DISTINCT date FROM task WHERE thread_id = ? AND (state = 'ACTIVE' OR date = $NEWEST_DATE)", id, today,
-        ) { LocalDate.parse(it.getString(0)) } - thread.exceptions.keys
+        ) { LocalDate.parse(it.getString(0)) } - thread.schedule.exceptions.keys
         for (date in dates) {
             // Those that just moved here had the old times on another day.
-            val before = if (moves) oldTimes else oldThread?.timesOn(date).orEmpty()
-            val after = thread.schedule.timesOn(date)
+            val before = if (moves) oldTimes else oldThread?.schedule?.timesOn(date).orEmpty()
+            val after = thread.schedule.base.timesOn(date)
             for ((from, to) in (before - after.toSet()).zip(after - before.toSet())) execSQL(
                 "UPDATE task SET time = ?, snoozed_until = NULL WHERE thread_id = ? AND time = ? AND date = ?", arrayOf<Any>("$to", id, "$from", "$date"),
             )
         }
         // An active task on a day or time the new schedule leaves out is withdrawn, or kept as skipped if it has a comment of its own.
         for (task in query("SELECT $TASK_COLUMNS FROM task WHERE thread_id = ? AND state = 'ACTIVE'", id, read = ::readTask)) {
-            if (task.date in thread.exceptions) continue
-            if (thread.schedule.lastOn(task.date) == task.date && task.time in thread.schedule.timesOn(task.date)) continue
+            if (task.date in thread.schedule.exceptions) continue
+            if (thread.schedule.base.lastOn(task.date) == task.date && task.time in thread.schedule.base.timesOn(task.date)) continue
             if (task.commentSynced || task.comment.isEmpty()) execSQL("DELETE FROM task WHERE id = ?", arrayOf<Any>(task.id))
             else setState(listOf(task.id), State.SKIPPED, now)
         }
