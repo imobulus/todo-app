@@ -1370,7 +1370,7 @@ private fun ExceptionsField(thread: TaskThread, original: TaskThread, existing: 
     val today = LocalDate.now()
     Row(
         Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(role = Role.Button) { choosing = true },
-        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(painterResource(R.drawable.ic_exception), null, tint = MaterialTheme.colorScheme.outline)
         Text(stringResource(R.string.exceptions))
@@ -1423,7 +1423,7 @@ private fun PauseField(until: LocalDate?, onChange: (LocalDate?) -> Unit) {
     val tomorrow = dayStart(LocalDateTime.now()).toLocalDate().plusDays(1)
     Row(
         Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(role = Role.Button) { choosing = true },
-        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(painterResource(R.drawable.ic_pause), null, tint = if (until == null) MaterialTheme.colorScheme.outline else MaterialTheme.colorScheme.primary)
         Text(if (until == null) stringResource(R.string.pause_until) else stringResource(R.string.paused_until, until.format(dateFormat)), Modifier.weight(1f))
@@ -1828,6 +1828,7 @@ fun EditThreadScreen(original: TaskThread, task: Task?, close: () -> Unit) {
                     synced = false
                 }, sharedComment = if (draft.schedule.repeat == Repeat.ONCE) "" else threadComment.trim())
                 if (state == State.ACTIVE) SnoozeRow(task, snoozedUntil) { snoozedUntil = it }
+                if (draft.schedule.repeat != Repeat.ONCE) PauseField(schedule(emptyMap()).pauseEnd) { pausedUntil = it }
             }
         },
     ) {

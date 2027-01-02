@@ -11,7 +11,7 @@ Android to-do list with blocks, repeating tasks and one sticky notification. Eve
 - A thread can have a comment. Its new tasks start with it, and active and today's tasks follow when it changes, except those that were given their own. Emptying that one brings back the comment of the thread.
 - A thread can have exceptions: days with their own tasks, or none, in place of those of the schedule. These tasks exist in advance, so they can have a comment before their day, and are listed from when it begins. "Several dates" has no exceptions, but with flexible timing each time can have a comment, which makes its tasks exist in advance too.
 - The schedule of a block is the base schedule that its threads can share. The full schedule of a thread is that base, or one of its own, with its exceptions and its pause.
-- A thread can be paused until a date. Its tasks of earlier days are skipped when they appear, and so are those that are open when the pause begins. What a pause has skipped today becomes active again when it is ended or changed. A skipped task that is made active by hand stays so.
+- A thread can be paused until a date, on both pages of its window. Its tasks of earlier days are skipped when they appear, and so are those that are open when the pause begins. What a pause has skipped today becomes active again when it is ended or changed. A skipped task that is made active by hand stays so.
 - Deleting a thread or block only marks it as deleted. The history shows what has the mark; restoring clears it.
 - One-time tasks have a thread too. It is removed the day after the task is finished.
 
