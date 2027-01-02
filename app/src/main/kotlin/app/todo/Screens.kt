@@ -1126,7 +1126,7 @@ private fun BoxedText(text: String, action: String, onClick: () -> Unit) {
             .border(1.dp, MaterialTheme.colorScheme.outline, shape).clickable(onClickLabel = action, onClick = onClick)
             .padding(horizontal = 16.dp),
         contentAlignment = Alignment.Center,
-    ) { Text(text) }
+    ) { Text(text, maxLines = 1, softWrap = false) }
 }
 
 /** Plain text that opens something to change it. */
@@ -1700,9 +1700,14 @@ private fun ScheduleFields(draft: ScheduleDraft, sharedComment: String? = null) 
     val once = schedule.repeat == Repeat.ONCE
     val flexible = draft.flexible && !once
 
-    IconRow(R.drawable.ic_repeat, stringResource(R.string.repeat)) {
-        Dropdown(names, schedule.repeat) { draft.schedule = schedule.copy(repeat = it) }
-        if (once) {
+    // What does not fit next to the name goes below it as a whole.
+    FlowRow(verticalArrangement = Arrangement.spacedBy(4.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(painterResource(R.drawable.ic_repeat), stringResource(R.string.repeat), tint = MaterialTheme.colorScheme.outline)
+            Spacer(Modifier.width(8.dp))
+            Dropdown(names, schedule.repeat) { draft.schedule = schedule.copy(repeat = it) }
+        }
+        if (once) FlowRow(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             val time = schedule.times.first()
             var pickingTime by remember { mutableStateOf(false) }
             DatePick(schedule.start, draft::startOn) { text, open -> BoxedText(text, stringResource(R.string.change_date), open) }
