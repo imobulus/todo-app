@@ -10,7 +10,7 @@ android {
         applicationId = "app.todo"
         minSdk = 26
         targetSdk = 36
-        versionCode = 62
+        versionCode = 63
         versionName = providers.gradleProperty("releaseName").getOrElse("6.9") // ./release sets it
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

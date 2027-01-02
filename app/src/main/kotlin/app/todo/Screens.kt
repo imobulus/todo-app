@@ -88,30 +88,58 @@ private const val ACTIONS_MILLIS = 2000L
 /** Where the title of a new block is typed, as opposed to that of a new task in a block. */
 private const val NEW_BLOCK = -1L
 
-/** Which row shows its actions after a tap; they fade after [ACTIONS_MILLIS]. */
-private class Actions {
+/** The buttons that float over the ends of rows. All fade together, some time after the last touch. */
+class FloatingButtons {
+    /** The row that was tapped, which shows its actions. */
     var row by mutableStateOf<Any?>(null)
         private set
-    var taps by mutableIntStateOf(0)
+
+    /** What was ticked and shows "Skipped" and "Add comment". Each set is one tick: a single task or a block. */
+    var ticks by mutableStateOf(emptyList<Set<Long>>())
+        private set
+    var touches by mutableIntStateOf(0)
         private set
 
-    fun show(of: Any?) {
+    fun touch() {
+        touches++
+    }
+
+    /** The actions of a row take the place of what shows for a tick of its [ids]. */
+    fun show(of: Any?, ids: Set<Long> = emptySet()) {
         row = of
-        taps++
+        ticks = ticks.filterNot(ids::containsAll)
+        touch()
+    }
+
+    /** A row [of] tasks that shows its actions keeps them. */
+    fun tick(of: Any?, ids: Set<Long>) {
+        if (of == null || of != row) ticks = ticks + listOf(ids)
+        touch()
+    }
+
+    fun untick(ids: Set<Long>) {
+        ticks = ticks.map { it - ids }.filter { it.isNotEmpty() }
+        touch()
+    }
+
+    fun clear() {
+        row = null
+        ticks = emptyList()
     }
 }
 
+/** While [held] they do not fade. */
 @Composable
-private fun rememberActions(): Actions {
-    val actions = remember { Actions() }
-    val millis = readableMillis(ACTIONS_MILLIS)
-    LaunchedEffect(actions.taps) {
-        if (actions.row != null) {
+private fun rememberFloatingButtons(held: Boolean = false): FloatingButtons {
+    val buttons = remember { FloatingButtons() }
+    val millis = readableMillis(if (buttons.ticks.isEmpty()) ACTIONS_MILLIS else OPTIONS_MILLIS)
+    LaunchedEffect(buttons.touches, held) {
+        if (!held) {
             delay(millis)
-            actions.show(null)
+            buttons.clear()
         }
     }
-    return actions
+    return buttons
 }
 
 /** [millis], or longer if the user asked Android for more time to act. */
@@ -143,22 +171,10 @@ fun CurrentScreen(cross: () -> Float, loadedAt: LocalDateTime, notificationsOn: 
     val lists = remember(items, blocks, shownAt) { taskLists.arrange(items, blocks.map { it.id }, shownAt, LocalDateTime.now()) }
     val current = lists.getValue(Place.CURRENT)
     val drag = remember { BlockDrag(db) { refresh(context) } }.apply { order = blocks.map { it.id } }
-    val actions = rememberActions()
+    var commenting by remember { mutableStateOf<Set<Long>?>(null) }
+    val buttons = rememberFloatingButtons(held = commenting != null)
     var adding by remember { mutableStateOf<Long?>(null) }
     var drawer by remember { mutableStateOf<Drawer?>(null) }
-
-    // Ticks whose "Skipped" and "Add comment" are showing, until OPTIONS_MILLIS after the last tap.
-    // Each set is one tick: a single task or a block.
-    var options by remember { mutableStateOf(listOf<Set<Long>>()) }
-    var taps by remember { mutableIntStateOf(0) }
-    var commenting by remember { mutableStateOf<Set<Long>?>(null) }
-    val optionsMillis = readableMillis(OPTIONS_MILLIS)
-    LaunchedEffect(taps, commenting) {
-        if (commenting == null) {
-            delay(optionsMillis)
-            options = emptyList()
-        }
-    }
 
     var viewing by remember { mutableStateOf<Task?>(null) }
 
@@ -166,24 +182,22 @@ fun CurrentScreen(cross: () -> Float, loadedAt: LocalDateTime, notificationsOn: 
         if (item.thread != null) go(Screen.EditThread(item.thread, item.task, Screen.Current)) else viewing = item.task
     }
 
-    fun tick(list: List<Item>) {
+    fun tick(list: List<Item>, row: Any? = null) {
         val keys = list.filter { !it.ticked }.map { it.task.id }.toSet()
         db.setState(keys, State.DONE, LocalDateTime.now())
-        options = options + listOf(keys)
-        taps++
+        buttons.tick(row, keys)
         refresh(context)
     }
 
     fun untick(keys: Set<Long>) {
         db.setState(keys, State.ACTIVE, LocalDateTime.now())
-        options = options.map { it - keys }.filter { it.isNotEmpty() }
-        taps++
+        buttons.untick(keys)
         refresh(context)
     }
 
     fun setSkipped(keys: Set<Long>, skipped: Boolean) {
         db.setState(keys, if (skipped) State.SKIPPED else State.DONE, LocalDateTime.now())
-        taps++
+        buttons.touch()
         refresh(context)
     }
 
@@ -195,21 +209,15 @@ fun CurrentScreen(cross: () -> Float, loadedAt: LocalDateTime, notificationsOn: 
         GreyButton(R.drawable.ic_edit, if (tasks.any { it.comment.isNotEmpty() }) stringResource(R.string.edit_comment) else stringResource(R.string.add_comment)) { commenting = keys }
     }
 
-    /** Also takes away the options of a tick, which have the same place. */
-    fun showActions(row: Any, ids: Set<Long>) {
-        options = options.filterNot(ids::containsAll)
-        actions.show(row)
-    }
-
-    /** What lies over the end of a row: options after a tick, actions after a tap. So neither changes the row's height. */
+    /** What floats over the end of a row: actions after a tap, or else options after a tick. So neither changes the row's height. */
     @Composable
-    fun RowEnd(optionKeys: Set<Long>?, showActions: Boolean, deleting: Boolean, modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) = Row(modifier) {
-        // Keeps the buttons filled in while they fade out.
-        var lastKeys by remember { mutableStateOf(emptySet<Long>()) }
-        if (optionKeys != null) lastKeys = optionKeys
-        FadingButtons(optionKeys != null, if (showActions) ExitTransition.None else SLOW_FADE) { Options(lastKeys) }
-        // Options take the place of the actions, so those must not linger beside them.
-        FadingButtons(showActions && !deleting, if (optionKeys != null || deleting) ExitTransition.None else SLOW_FADE, content)
+    fun RowEnd(optionKeys: Set<Long>?, showActions: Boolean, deleting: Boolean, modifier: Modifier = Modifier, actions: @Composable RowScope.() -> Unit) = Row(modifier) {
+        // The options that show, or null for the actions. Stays while they fade out.
+        var options by remember { mutableStateOf<Set<Long>?>(null) }
+        if (showActions) options = null else if (optionKeys != null) options = optionKeys
+        FadingButtons((showActions || optionKeys != null) && !deleting, if (deleting) ExitTransition.None else SLOW_FADE) {
+            options?.let { Options(it) } ?: actions()
+        }
     }
 
     @Composable
@@ -224,7 +232,7 @@ fun CurrentScreen(cross: () -> Float, loadedAt: LocalDateTime, notificationsOn: 
             val row = "task ${item.task.id}"
             val box = @Composable {
                 Checkbox(
-                    item.ticked, { if (it) tick(listOf(item)) else untick(setOf(item.task.id)) },
+                    item.ticked, { if (it) tick(listOf(item), row) else untick(setOf(item.task.id)) },
                     Modifier.semantics { contentDescription = item.task.name },
                     enabled = !item.ticked || item.thread != null, // without a thread there is no going back to active
                 )
@@ -232,7 +240,7 @@ fun CurrentScreen(cross: () -> Float, loadedAt: LocalDateTime, notificationsOn: 
             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (leftHanded) box()
                 val start = if (leftHanded) 0.dp else if (inBlock) FOLD_WIDTH + TASK_INDENT - 8.dp else FOLD_WIDTH - 8.dp // the row has 8 dp
-                Column(Modifier.weight(1f).showsActions { showActions(row, setOf(item.task.id)) }.padding(start = start, top = 8.dp, bottom = 8.dp)) {
+                Column(Modifier.weight(1f).showsActions { buttons.show(row, setOf(item.task.id)) }.padding(start = start, top = 8.dp, bottom = 8.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.weight(1f, fill = false)) { TickText(item.task.name, item.ticked) }
                         if (!item.ticked && item.due < dayStart(shownAt)) Icon(
@@ -248,7 +256,7 @@ fun CurrentScreen(cross: () -> Float, loadedAt: LocalDateTime, notificationsOn: 
                 }
                 if (!leftHanded) box()
             }
-            RowEnd(options.find { it == setOf(item.task.id) }, actions.row == row, deleting, Modifier.padding(end = if (leftHanded) 0.dp else 48.dp)) {
+            RowEnd(buttons.ticks.find { it == setOf(item.task.id) }, buttons.row == row, deleting, Modifier.padding(end = if (leftHanded) 0.dp else 48.dp)) {
                 if (item.thread != null) GreyButton(R.drawable.ic_trash, stringResource(R.string.delete), onClick = delete)
                 GreyButton(R.drawable.ic_change, stringResource(R.string.edit)) { open(item) }
             }
@@ -297,14 +305,14 @@ fun CurrentScreen(cross: () -> Float, loadedAt: LocalDateTime, notificationsOn: 
                 val done = group.isNotEmpty() && group.all { it.ticked }
                 Column(Modifier.dropTarget(drag, block.id).padding(vertical = 4.dp)) {
                     BlockHeader(block, Modifier.dragRow(drag, Dragged(block.id, isBlock = true), block.name)) { deleting, delete ->
-                        BlockTitle(block, done, dim = group.isEmpty(), foldedToday) { showActions(block.id, keys) }
-                        RowEnd(options.find { it.size > 1 && keys.containsAll(it) }, actions.row == block.id, deleting) {
+                        BlockTitle(block, done, dim = group.isEmpty(), foldedToday) { buttons.show(block.id, keys) }
+                        RowEnd(buttons.ticks.find { it.size > 1 && keys.containsAll(it) }, buttons.row == block.id, deleting) {
                             // Edit is next to where a tap folds, as hitting it by mistake does no harm.
                             GreyButton(R.drawable.ic_change, stringResource(R.string.edit_block), NARROW) { go(Screen.EditBlock(block, Screen.Current)) }
                             GreyButton(R.drawable.ic_trash, stringResource(R.string.delete_block), NARROW, delete)
                             if (group.isNotEmpty()) GreyToggle(R.drawable.ic_check, stringResource(R.string.block_done), done, NARROW) {
+                                buttons.show(null) // makes room for skipping and commenting the whole block
                                 if (it) tick(group) else untick(keys)
-                                actions.show(null)
                             }
                             GreyButton(R.drawable.ic_add, stringResource(R.string.add_task_to, block.name), NARROW) {
                                 foldedToday -= block.id
@@ -353,7 +361,7 @@ fun CurrentScreen(cross: () -> Float, loadedAt: LocalDateTime, notificationsOn: 
             commented.map { it.task.comment }.distinct().singleOrNull().orEmpty(), stringResource(R.string.comment), { commenting = null },
         ) {
             db.setComment(keys, it)
-            taps++
+            buttons.touch()
             refresh(context)
             commenting = null
         }
@@ -989,7 +997,7 @@ fun AllScreen(cross: () -> Float, reload: () -> Unit, go: (Screen) -> Unit) {
     val history = remember(version) { loadHistory(db, recentSince(LocalDateTime.now())) }
     val drag = remember { BlockDrag(db) { refresh(context) } }.apply { order = blocks.map { it.id } }
     var viewing by remember { mutableStateOf<Task?>(null) }
-    val actions = rememberActions()
+    val buttons = rememberFloatingButtons()
     var adding by remember { mutableStateOf<Long?>(null) }
 
     fun add(name: String, block: Block) {
@@ -1022,10 +1030,10 @@ fun AllScreen(cross: () -> Float, reload: () -> Unit, go: (Screen) -> Unit) {
                 val actionsLabel = stringResource(R.string.actions_for, thread.name)
                 Row(Modifier.matchParentSize()) {
                     Spacer(Modifier.weight(3f))
-                    Box(Modifier.weight(1f).fillMaxHeight().showsActions { actions.show(row) }.semantics { contentDescription = actionsLabel })
+                    Box(Modifier.weight(1f).fillMaxHeight().showsActions { buttons.show(row) }.semantics { contentDescription = actionsLabel })
                 }
                 Box(Modifier.padding(end = 8.dp)) {
-                    FadingButtons(actions.row == row && !deleting, if (deleting) ExitTransition.None else SLOW_FADE) {
+                    FadingButtons(buttons.row == row && !deleting, if (deleting) ExitTransition.None else SLOW_FADE) {
                         GreyButton(R.drawable.ic_change, stringResource(R.string.edit), NARROW, edit)
                         GreyButton(R.drawable.ic_trash, stringResource(R.string.delete), NARROW, delete)
                     }
@@ -1056,8 +1064,8 @@ fun AllScreen(cross: () -> Float, reload: () -> Unit, go: (Screen) -> Unit) {
             items(blocks, key = { it.id }) { block ->
                 Column(Modifier.dropTarget(drag, block.id)) {
                     BlockHeader(block, Modifier.dragRow(drag, Dragged(block.id, isBlock = true), block.name)) { deleting, delete ->
-                        BlockTitle(block, done = false, dim = false, folded, { ScheduleLine(block.schedule) }) { actions.show(block.id) }
-                        FadingButtons(actions.row == block.id && !deleting, if (deleting) ExitTransition.None else SLOW_FADE) {
+                        BlockTitle(block, done = false, dim = false, folded, { ScheduleLine(block.schedule) }) { buttons.show(block.id) }
+                        FadingButtons(buttons.row == block.id && !deleting, if (deleting) ExitTransition.None else SLOW_FADE) {
                             GreyButton(R.drawable.ic_change, stringResource(R.string.edit_block), NARROW) { go(Screen.EditBlock(block, Screen.All)) }
                             GreyButton(R.drawable.ic_trash, stringResource(R.string.delete_block), NARROW, delete)
                             GreyButton(R.drawable.ic_add, stringResource(R.string.add_task_to, block.name), NARROW) {
